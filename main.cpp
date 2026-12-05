@@ -3,6 +3,9 @@
 #include <vector>
 using namespace std;
 
+
+float ReLU(double val);
+
 int main(){
     Matrix a = Matrix(5,5);
     Matrix b = Matrix (5,5);
@@ -20,4 +23,22 @@ int main(){
     b.modify_row(4, {0, 9, 3, 4, 11});
 
     cout << a-b;
+}
+
+
+Matrix forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2){
+    Matrix z1 = W1*x + b1;
+    Matrix a1 = z1;
+
+    for (unsigned int i = 0; i < a1.get_rows(); i++){
+        a1[i][0] = ReLU(z1[i][0]);
+    }
+    return a1;
+}
+
+float ReLU(double val){
+    if (val <= 0){
+        return 0;
+    }
+    return val;
 }
