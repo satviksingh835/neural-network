@@ -145,6 +145,19 @@ class Matrix {
 		return sum;
 	}
 
+	Matrix operator-(const Matrix& other) const{
+		if (rows != other.rows || cols != other.cols) {
+			throw std::invalid_argument("dimensionality mismatch");
+		}
+		Matrix diff(rows, cols);
+		for (unsigned int i = 0; i < rows; i++){
+			for (unsigned int j = 0; j < cols; j++){
+				diff[i][j] = data[i][j] - other[i][j];
+			}
+		}
+		return diff;
+	}
+
 	Matrix operator*(const Matrix& other) const {
 		if (cols != other.rows) {
 			throw std::invalid_argument("columns of " + std::to_string(cols) +
