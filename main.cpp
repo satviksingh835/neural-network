@@ -2,7 +2,13 @@
 #include <iostream>
 using namespace std;
 
-Matrix forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2);
+struct ForwardResult {
+    Matrix z1;
+    Matrix a1;
+    Matrix z2;
+};
+
+ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2);
 double ReLU(double val);
 
 int main() {
@@ -18,20 +24,20 @@ int main() {
         for (int x2 = 0; x2 <= 1; ++x2) {
             x[0][0] = x1;
             x[1][0] = x2;
-            const Matrix prediction = forward(x, W1, b1, W2, b2);
-            cout << x1 << ", " << x2 << " -> " << prediction[0][0] << '\n';
+            const ForwardResult result = forward(x, W1, b1, W2, b2);
+            cout << x1 << ", " << x2 << " -> " << result.z2[0][0] << '\n';
         }
     }
 }
 
 
-Matrix forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2) {
+ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2) {
     Matrix z1 = W1 * x + b1;
-    Matrix a1 = z1;
+    Matrix a1 = Matrix(z1.get_rows(), z1.get_cols());
     for (int i = 0; i < a1.get_rows(); ++i) {
         a1[i][0] = ReLU(z1[i][0]);
     }
-    return W2 * a1 + b2;
+    return {z1, a1, W2 * a1 + b2};
 }
 
 double ReLU(double val){
