@@ -1,4 +1,5 @@
 #include "Matrix.hpp"
+#include <iterator>
 #include <iostream>
 using namespace std;
 typedef unsigned int uint;
@@ -19,23 +20,74 @@ struct gradients{
 };
 
 ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2);
+gradients backward(const ForwardResult& forward, Matrix error);
+void gradient_descent(Matrix& W1, Matrix& b1, Matrix& W2, Matrix& b2, const int (&examples)[4][3], double learning_rate,double momentum, int epochs);
 double ReLU(double val);
 
 int main() {
     Matrix W1(2, 2), b1(2, 1);
     Matrix W2(1, 2), b2(1, 1);
-    W1.modify_row(0, {1, 1});
-    W1.modify_row(1, {1, 1});
-    b1[1][0] = -1;
-    W2.modify_row(0, {1, -2});
+    // Start with distinct weights and give each ReLU an active example.
+    W1.modify_row(0, {0.4, 0.5});
+    W1.modify_row(1, {0.5, 0.45});
+    b1[0][0] = 0.1;
+    b1[1][0] = -0.65;
+    W2.modify_row(0, {0.5, -0.6});
+
+    constexpr int examples[][3] = {{0, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}};
+    constexpr double learning_rate = 0.05;
+    constexpr double momentum = 0.9;
+    constexpr int epochs = 500;
+    gradient_descent(W1, b1, W2, b2, examples, learning_rate, momentum, epochs);
 
     Matrix x(2, 1);
-    for (int x1 = 0; x1 <= 1; ++x1) {
-        for (int x2 = 0; x2 <= 1; ++x2) {
+    double final_loss = 0.0;
+    for (const auto& [x1, x2, target] : examples) {
+        x[0][0] = x1;
+        x[1][0] = x2;
+        const double prediction = forward(x, W1, b1, W2, b2).z2[0][0];
+        const double error = prediction - target;
+        final_loss += error * error;
+        cout << x1 << ", " << x2 << " -> " << prediction << '\n';
+    }
+    cout << "Final mean squared loss " << final_loss / size(examples) << '\n';
+}
+
+void gradient_descent(Matrix& W1, Matrix& b1, Matrix& W2, Matrix& b2, const int (&examples)[4][3], double learning_rate,double momentum, int epochs) {
+    const double step_scale = learning_rate / size(examples);
+    gradients velocity{Matrix(2, 2), Matrix(2, 1), Matrix(1, 2), Matrix(1, 1)};
+
+    Matrix x(2, 1);
+    for (int epoch = 0; epoch < epochs; ++epoch) {
+        gradients sum{Matrix(2, 2), Matrix(2, 1), Matrix(1, 2), Matrix(1, 1)};
+        double loss = 0.0;
+        for (const auto& [x1, x2, target] : examples) {
             x[0][0] = x1;
             x[1][0] = x2;
             const ForwardResult result = forward(x, W1, b1, W2, b2);
-            cout << x1 << ", " << x2 << " -> " << result.z2[0][0] << '\n';
+            Matrix error(1, 1);
+            error[0][0] = result.z2[0][0] - target;
+            loss += error[0][0] * error[0][0];
+
+            const gradients sample = backward(result, error);
+            sum.w1 = sum.w1 + sample.w1;
+            sum.b1 = sum.b1 + sample.b1;
+            sum.w2 = sum.w2 + sample.w2;
+            sum.b2 = sum.b2 + sample.b2;
+        }
+
+        // Apply momentum once per batch using the mean gradient.
+        velocity.w1 = momentum * velocity.w1 - step_scale * sum.w1;
+        velocity.b1 = momentum * velocity.b1 - step_scale * sum.b1;
+        velocity.w2 = momentum * velocity.w2 - step_scale * sum.w2;
+        velocity.b2 = momentum * velocity.b2 - step_scale * sum.b2;
+        W1 = W1 + velocity.w1;
+        b1 = b1 + velocity.b1;
+        W2 = W2 + velocity.w2;
+        b2 = b2 + velocity.b2;
+
+        if (epoch == 0) {
+            cout << "Initial mean squared loss " << loss / size(examples) << '\n';
         }
     }
 }
