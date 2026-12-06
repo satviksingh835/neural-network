@@ -28,11 +28,9 @@ int main() {
 Matrix forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2) {
     Matrix z1 = W1 * x + b1;
     Matrix a1 = z1;
-
     for (int i = 0; i < a1.get_rows(); ++i) {
         a1[i][0] = ReLU(z1[i][0]);
     }
-
     return W2 * a1 + b2;
 }
 
