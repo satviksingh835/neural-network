@@ -22,6 +22,7 @@ struct gradients{
 ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2);
 gradients backward(const ForwardResult& forward, Matrix error);
 void gradient_descent(Matrix& W1, Matrix& b1, Matrix& W2, Matrix& b2, const int (&examples)[4][3], double learning_rate,double momentum, int epochs);
+double squared_loss(double prediction, double target);
 double ReLU(double val);
 
 int main() {
@@ -38,16 +39,24 @@ int main() {
     constexpr double learning_rate = 0.05;
     constexpr double momentum = 0.9;
     constexpr int epochs = 500;
+    Matrix x(2, 1);
+    double initial_loss = 0.0;
+    for (const auto& [x1, x2, target] : examples) {
+        x[0][0] = x1;
+        x[1][0] = x2;
+        const double prediction = forward(x, W1, b1, W2, b2).z2[0][0];
+        initial_loss += squared_loss(prediction, target);
+    }
+    cout << "Initial mean squared loss " << initial_loss / size(examples) << '\n';
+
     gradient_descent(W1, b1, W2, b2, examples, learning_rate, momentum, epochs);
 
-    Matrix x(2, 1);
     double final_loss = 0.0;
     for (const auto& [x1, x2, target] : examples) {
         x[0][0] = x1;
         x[1][0] = x2;
         const double prediction = forward(x, W1, b1, W2, b2).z2[0][0];
-        const double error = prediction - target;
-        final_loss += error * error;
+        final_loss += squared_loss(prediction, target);
         cout << x1 << ", " << x2 << " -> " << prediction << '\n';
     }
     cout << "Final mean squared loss " << final_loss / size(examples) << '\n';
@@ -60,14 +69,12 @@ void gradient_descent(Matrix& W1, Matrix& b1, Matrix& W2, Matrix& b2, const int 
     Matrix x(2, 1);
     for (int epoch = 0; epoch < epochs; ++epoch) {
         gradients sum{Matrix(2, 2), Matrix(2, 1), Matrix(1, 2), Matrix(1, 1)};
-        double loss = 0.0;
         for (const auto& [x1, x2, target] : examples) {
             x[0][0] = x1;
             x[1][0] = x2;
             const ForwardResult result = forward(x, W1, b1, W2, b2);
             Matrix error(1, 1);
             error[0][0] = result.z2[0][0] - target;
-            loss += error[0][0] * error[0][0];
 
             const gradients sample = backward(result, error);
             sum.w1 = sum.w1 + sample.w1;
@@ -85,13 +92,13 @@ void gradient_descent(Matrix& W1, Matrix& b1, Matrix& W2, Matrix& b2, const int 
         b1 = b1 + velocity.b1;
         W2 = W2 + velocity.w2;
         b2 = b2 + velocity.b2;
-
-        if (epoch == 0) {
-            cout << "Initial mean squared loss " << loss / size(examples) << '\n';
-        }
     }
 }
 
+double squared_loss(double prediction, double target) {
+    const double error = prediction - target;
+    return error * error;
+}
 
 ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2) {
     Matrix z1 = W1 * x + b1;
