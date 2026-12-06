@@ -44,7 +44,7 @@ int main() {
 ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2) {
     Matrix z1 = W1 * x + b1;
     Matrix a1 = Matrix(z1.get_rows(), z1.get_cols());
-    for (int i = 0; i < a1.get_rows(); ++i) {
+    for (uint i = 0; i < a1.get_rows(); ++i) {
         a1[i][0] = ReLU(z1[i][0]);
     }
     return {z1, a1, W2 * a1 + b2, W2, x};
