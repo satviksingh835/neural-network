@@ -12,12 +12,12 @@ class Matrix {
 	// Pivots smaller than REL_EPS * (largest |entry|) count as zero.
 	static constexpr double REL_EPS = 1e-12;
 
-	int rows = 0;
-	int cols = 0;
+	unsigned int rows = 0;
+	unsigned int cols = 0;
 	std::vector<std::vector<double>> data;
 
 	void check_row(int row) const {
-		if (row < 0 || row >= rows) {
+		if (row < 0 || row >= get_rows()) {
 			throw std::out_of_range("row index is out of bounds");
 		}
 	}
@@ -33,7 +33,7 @@ class Matrix {
 	}
 
 	void row_operation(double scalar, int subRow, int targetRow) {
-		for (int j = 0; j < cols; j++) {
+		for (int j = 0; j < get_cols(); j++) {
 			data[targetRow][j] -= scalar * data[subRow][j];
 		}
 	}
@@ -50,7 +50,7 @@ class Matrix {
 	// that entry is effectively zero (below tol).
 	static int find_pivot(const Matrix& m, int col, int startRow, double tol) {
 		int best = startRow;
-		for (int r = startRow + 1; r < m.rows; r++) {
+		for (int r = startRow + 1; r < m.get_rows(); r++) {
 			if (std::abs(m.data[r][col]) > std::abs(m.data[best][col])) best = r;
 		}
 		return std::abs(m.data[best][col]) <= tol ? -1 : best;
@@ -63,19 +63,19 @@ class Matrix {
 		lu = *this;
 		const double tol = zero_tolerance();
 		perm = Matrix(rows, rows);
-		for (int i = 0; i < rows; i++) {
+		for (int i = 0; i < get_rows(); i++) {
 			perm[i][i] = 1;
 		}
 		int pivotRow = 0;
-		for (int col = 0; col < cols && pivotRow < rows; col++) {
+		for (int col = 0; col < get_cols() && pivotRow < get_rows(); col++) {
 			int best = find_pivot(lu, col, pivotRow, tol);
 			if (best < 0) continue;
 			std::swap(lu[pivotRow], lu[best]);
 			std::swap(perm[pivotRow], perm[best]);
-			for (int row = pivotRow + 1; row < rows; row++) {
+			for (int row = pivotRow + 1; row < get_rows(); row++) {
 				double factor = lu[row][col] / lu[pivotRow][col];
 				lu[row][col] = factor;
-				for (int j = col + 1; j < cols; j++) {
+				for (int j = col + 1; j < get_cols(); j++) {
 					lu[row][j] -= factor * lu[pivotRow][j];
 				}
 			}
@@ -96,7 +96,7 @@ class Matrix {
 			throw std::out_of_range("Column index is out of bounds");
 		}
 		std::vector<double> column;
-		for (int i = 0; i < rows; i++) {
+		for (int i = 0; i < get_rows(); i++) {
 			column.push_back(data[i][col]);
 		}
 		return column;
@@ -136,8 +136,8 @@ class Matrix {
 			throw std::invalid_argument("dimensionality mismatch");
 		}
 		Matrix sum(rows, cols);
-		for (int i = 0; i < rows; i++) {
-			for (int j = 0; j < cols; j++) {
+		for (int i = 0; i < get_rows(); i++) {
+			for (int j = 0; j < get_cols(); j++) {
 				sum[i][j] = data[i][j] + other[i][j];
 			}
 		}
@@ -163,9 +163,9 @@ class Matrix {
 										" is not the same as " + std::to_string(other.rows));
 		}
 		Matrix product(rows, other.cols);
-		for (int i = 0; i < rows; i++) {
-			for (int j = 0; j < other.cols; j++) {
-				for (int k = 0; k < cols; k++) {
+		for (int i = 0; i < get_rows(); i++) {
+			for (int j = 0; j < other.get_cols(); j++) {
+				for (int k = 0; k < get_cols(); k++) {
 					product[i][j] += data[i][k] * other[k][j];
 				}
 			}
@@ -175,8 +175,8 @@ class Matrix {
 
 	Matrix operator*(double scalar) const {
 		Matrix product(rows, cols);
-		for (int i = 0; i < rows; i++) {
-			for (int j = 0; j < cols; j++) {
+		for (int i = 0; i < get_rows(); i++) {
+			for (int j = 0; j < get_cols(); j++) {
 				product[i][j] = scalar * data[i][j];
 			}
 		}
@@ -188,12 +188,12 @@ class Matrix {
 	void rref() {
 		const double tol = zero_tolerance();
 		int pivotRow = 0;
-		for (int col = 0; col < cols && pivotRow < rows; col++) {
+		for (int col = 0; col < get_cols() && pivotRow < get_rows(); col++) {
 			int best = find_pivot(*this, col, pivotRow, tol);
 			if (best < 0) continue;
 			std::swap(data[pivotRow], data[best]);
 			scale_row(data[pivotRow][col], pivotRow);
-			for (int r = 0; r < rows; r++) {
+			for (int r = 0; r < get_rows(); r++) {
 				if (r == pivotRow) continue;
 				row_operation(data[r][col], pivotRow, r);
 				data[r][col] = 0;
@@ -204,8 +204,8 @@ class Matrix {
 
 	Matrix T() const {
 		Matrix transpose(cols, rows);
-		for (int i = 0; i < rows; i++) {
-			for (int j = 0; j < cols; j++) {
+		for (int i = 0; i < get_rows(); i++) {
+			for (int j = 0; j < get_cols(); j++) {
 				transpose[j][i] = data[i][j];
 			}
 		}
@@ -220,8 +220,8 @@ class Matrix {
 
 	Matrix upper_right() const {
 		Matrix upperRight = LU();
-		for (int row = 0; row < rows; row++) {
-			for (int col = 0; col < row && col < cols; col++) {
+		for (int row = 0; row < get_rows(); row++) {
+			for (int col = 0; col < row && col < get_cols(); col++) {
 				upperRight[row][col] = 0;
 			}
 		}
@@ -232,8 +232,8 @@ class Matrix {
 		Matrix lu = LU();
 		Matrix lowerLeft(rows, rows);
 		int diagonal = std::min(rows, cols);
-		for (int row = 0; row < rows; row++) {
-			for (int col = 0; col < row && col < cols; col++) {
+		for (int row = 0; row < get_rows(); row++) {
+			for (int col = 0; col < row && col < get_cols(); col++) {
 				lowerLeft[row][col] = lu[row][col];
 			}
 			if (row < diagonal) {
@@ -254,15 +254,15 @@ class Matrix {
 			throw std::invalid_argument("only square matrices have an inverse");
 		}
 		Matrix lu(0, 0), perm(0, 0);
-		if (lu_decompose(lu, perm) < rows) {
+		if (lu_decompose(lu, perm) < get_rows()) {
 			throw std::invalid_argument("singular matrix has no inverse");
 		}
 		Matrix result(rows, cols);
-		for (int col = 0; col < cols; col++) {
+		for (int col = 0; col < get_cols(); col++) {
 			std::vector<double> y(rows, 0.0);
 			std::vector<double> x(rows, 0.0);
 			// Forward substitution: L y = P e_col
-			for (int row = 0; row < rows; row++) {
+			for (int row = 0; row < get_rows(); row++) {
 				double value = perm[row][col];
 				for (int j = 0; j < row; j++) {
 					value -= lu[row][j] * y[j];
@@ -272,12 +272,12 @@ class Matrix {
 			// Back substitution: U x = y
 			for (int row = rows - 1; row >= 0; row--) {
 				double value = y[row];
-				for (int j = row + 1; j < cols; j++) {
+				for (int j = row + 1; j < get_cols(); j++) {
 					value -= lu[row][j] * x[j];
 				}
 				x[row] = value / lu[row][row];
 			}
-			for (int row = 0; row < rows; row++) {
+			for (int row = 0; row < get_rows(); row++) {
 				result[row][col] = x[row];
 			}
 		}
