@@ -1,6 +1,6 @@
 #include "Matrix.hpp"
-#include <algorithm>
 #include <iostream>
+using namespace std;
 
 Matrix forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const Matrix& W2, const Matrix& b2);
 double ReLU(double val);
@@ -19,7 +19,7 @@ int main() {
             x[0][0] = x1;
             x[1][0] = x2;
             const Matrix prediction = forward(x, W1, b1, W2, b2);
-            std::cout << x1 << ", " << x2 << " -> " << prediction[0][0] << '\n';
+            cout << x1 << ", " << x2 << " -> " << prediction[0][0] << '\n';
         }
     }
 }
