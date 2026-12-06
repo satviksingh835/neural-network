@@ -88,8 +88,8 @@ class Matrix {
 	Matrix(int rows, int cols)
 		: rows(rows), cols(cols), data(rows, std::vector<double>(cols, 0.0)) {}
 
-	int get_rows() const { return rows; }
-	int get_cols() const { return cols; }
+	unsigned int get_rows() const { return rows; }
+	unsigned int get_cols() const { return cols; }
 
 	std::vector<double> get_col(unsigned int col) const {
 		if (col >= static_cast<unsigned int>(cols)) {
