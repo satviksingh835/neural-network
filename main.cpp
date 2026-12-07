@@ -33,9 +33,13 @@ int main() {
     W1.modify_row(1, {0.5, 0.45});
     b1[0][0] = 0.1;
     b1[1][0] = -0.65;
-    W2.modify_row(0, {0.5, -0.6});
+    W2.modify_row(0, {-0.5, 0.6});
+    b2.modify_row(0, {1});
 
-    constexpr int examples[][3] = {{0, 0, 0}, {0, 1, 1}, {1, 0, 1}, {1, 1, 0}};
+    constexpr int examples[][3] = {{0,0,1},
+                                    {0, 1, 0},
+                                    {1, 0, 0},
+                                    {1, 1, 1}};
     constexpr double learning_rate = 0.05;
     constexpr double momentum = 0.9;
     constexpr int epochs = 500;
