@@ -1,0 +1,31 @@
+#pragma once
+
+#include <functional>
+#include <utility>
+#include "Matrix.hpp"
+
+struct LayerOutput { Matrix z; Matrix a; };
+
+class Layer {
+    private:
+        Matrix weights;
+        Matrix biases;
+        std::function<double(double)> activation;
+
+    public:
+        Layer(Matrix Weights, Matrix Biases, std::function<double(double)> activation) :
+            weights(std::move(Weights)), biases(std::move(Biases)), activation(std::move(activation)) {}
+
+        const Matrix& get_weights() const { return weights; }
+
+        LayerOutput forward(const Matrix& x) const {
+            Matrix z = weights * x + biases;
+            Matrix a(z.get_rows(), z.get_cols());
+            for (uint i = 0; i < z.get_rows(); i++) {
+                a[i][0] = activation(z[i][0]);
+            }
+            return {z, a};
+        }
+
+
+};

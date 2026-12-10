@@ -1,4 +1,5 @@
 #include "Matrix.hpp"
+#include "Layer.hpp"
 #include <iterator>
 #include <iostream>
 using namespace std;
@@ -36,7 +37,7 @@ int main() {
     W2.modify_row(0, {-0.5, 0.6});
     b2.modify_row(0, {1});
 
-    constexpr int examples[][3] = {{0,0,1},
+    constexpr int examples[][3] = { {0, 0, 1},
                                     {0, 1, 0},
                                     {1, 0, 0},
                                     {1, 1, 1}};
@@ -116,7 +117,7 @@ ForwardResult forward(const Matrix& x, const Matrix& W1, const Matrix& b1, const
 // error is the prediction minus the target.
 gradients backward(const ForwardResult& forward, Matrix error){
     Matrix diag = Matrix(forward.z1.get_rows(), forward.z1.get_rows());
-    for (uint i = 0; i < diag.get_rows(); ++i){
+    for (uint i = 0; i < diag.get_rows(); ++i) {
         diag[i][i] = forward.z1[i][0] > 0.0 ? 1.0 : 0.0;
     }
     Matrix delta2 = 2.0 * error;
