@@ -46,6 +46,9 @@ class Network {
             std::vector<Matrix> biasGrads;
 
             Matrix deltaLast = 2.0 * error;
+            for (uint j = 0; j < deltaLast.get_rows(); ++j) {
+                deltaLast[j][0] *= layers.back().derivative(forward.weighted_results.back()[j][0]);
+            }
             biasGrads.push_back(deltaLast);
 
             int i = layers.size() - 2;
@@ -57,7 +60,7 @@ class Network {
             for (int i = layers.size() - 2; i >= 0; i--) {
                 Matrix diag = Matrix(forward.weighted_results[i].get_rows(), forward.weighted_results[i].get_rows());
                 for (uint j = 0; j < diag.get_rows(); ++j) {
-                    diag[j][j] = forward.weighted_results[i][j][0] > 0.0 ? 1.0 : 0.0;
+                    diag[j][j] = layers[i].derivative(forward.weighted_results[i][j][0]);
                 }
                 deltaI = diag * (layers[i + 1].get_weights().T() * deltaLast);
                 deltaLast = deltaI;
@@ -77,13 +80,12 @@ class Network {
             return {weightGrads, biasGrads};
         }
 
-        double squared_loss(double prediction, double target) {
-            const double error = prediction - target;
-            return error * error;
-        }
-
         void gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs) {
             const double step_scale = learning_rate / examples.size();
+
+            if (examples.size() == 0) {
+                return;
+            }
 
             BackwardResult velocity;
             for (const Layer& layer : layers) {
@@ -120,10 +122,8 @@ class Network {
                     velocity.biases[i] = momentum * velocity.biases[i] - step_scale * sum.biases[i];
 
                     // Update weights and biases
-                    Matrix new_weights = layers[i].get_weights() + velocity.weights[i];
-                    Matrix new_biases = layers[i].get_biases() + velocity.biases[i];
-                    layers[i].update_weights(new_weights);
-                    layers[i].update_biases(new_biases);
+                    layers[i].update_weights(layers[i].get_weights() + velocity.weights[i]);
+                    layers[i].update_biases(layers[i].get_biases() + velocity.biases[i]);
                 }
             }
         }
