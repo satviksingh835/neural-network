@@ -1,7 +1,6 @@
 #include "Matrix.hpp"
 #include "Layer.hpp"
 #include "Network.hpp"
-#include <iterator>
 #include <iostream>
 using namespace std;
 typedef unsigned int uint;
@@ -29,16 +28,16 @@ int main() {
     Matrix W1(2, 2), b1(2, 1);
     Matrix W2(1, 2), b2(1, 1);
     // Start with distinct weights and give each ReLU an active example.
-    W1.modify_row(0, {0.4, 0.5});
-    W1.modify_row(1, {0.5, 0.45});
-    b1[0][0] = 0.1;
-    b1[1][0] = -0.65;
-    W2.modify_row(0, {-0.5, 0.6});
-    b2[0][0] = 1;
+    W1.modify_row(0, {0.4, 0.5});// start at random weights
+    W1.modify_row(1, {0.5, 0.45});// start at random weights
+    b1[0][0] = 0.1;// start at random weights
+    b1[1][0] = -0.65;// start at random weights
+    W2.modify_row(0, {-0.5, 0.6});// start at random weights
+    b2[0][0] = 1;// start at random weights
 
-    Network hutchsAmazingNetwork;
-    hutchsAmazingNetwork.add_layer(Layer(W1, b1, ReLU, ReLU_derivative));
-    hutchsAmazingNetwork.add_layer(Layer(W2, b2, iden, identity_derivative));
+    Network neuralNetwork;
+    neuralNetwork.add_layer(Layer(W1, b1, ReLU, ReLU_derivative));
+    neuralNetwork.add_layer(Layer(W2, b2, iden, identity_derivative));
 
     constexpr int data[][3] = { {0, 0, 1},
                                 {0, 1, 0},
@@ -55,14 +54,14 @@ int main() {
     constexpr double learning_rate = 0.05;
     constexpr double momentum = 0.9;
     constexpr int epochs = 500;
-    cout << "Initial mean squared loss " << mean_loss(hutchsAmazingNetwork, examples) << '\n';
+    cout << "Initial mean squared loss " << mean_loss(neuralNetwork, examples) << '\n';
 
-    hutchsAmazingNetwork.gradient_descent(examples, learning_rate, momentum, epochs);
+    neuralNetwork.gradient_descent(examples, learning_rate, momentum, epochs);
 
     for (const Example& e : examples) {
-        cout << e.x[0][0] << ", " << e.x[1][0] << " -> " << predict(hutchsAmazingNetwork, e.x) << '\n';
+        cout << e.x[0][0] << ", " << e.x[1][0] << " -> " << predict(neuralNetwork, e.x) << '\n';
     }
-    cout << "Final mean squared loss " << mean_loss(hutchsAmazingNetwork, examples) << '\n';
+    cout << "Final mean squared loss " << mean_loss(neuralNetwork, examples) << '\n';
 }
 
 double squared_loss(double prediction, double target) {
