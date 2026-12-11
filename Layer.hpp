@@ -17,6 +17,9 @@ class Layer {
             weights(std::move(Weights)), biases(std::move(Biases)), activation(std::move(activation)) {}
 
         const Matrix& get_weights() const { return weights; }
+        const Matrix& get_biases() const { return biases; }
+        void update_weights(Matrix& new_weights) { weights = new_weights; }
+        void update_biases(Matrix& new_biases) { biases = new_biases; }
 
         LayerOutput forward(const Matrix& x) const {
             Matrix z = weights * x + biases;

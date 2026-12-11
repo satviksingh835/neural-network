@@ -16,6 +16,8 @@ struct BackwardResult {
     std::vector<Matrix> biases;
 };
 
+struct Example { Matrix x; Matrix y; };
+
 class Network {
     private:
         std::vector<Layer> layers;
@@ -73,7 +75,57 @@ class Network {
             std::reverse(biasGrads.begin(), biasGrads.end());
 
             return {weightGrads, biasGrads};
+        }
 
+        double squared_loss(double prediction, double target) {
+            const double error = prediction - target;
+            return error * error;
+        }
+
+        void gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs) {
+            const double step_scale = learning_rate / examples.size();
+
+            BackwardResult velocity;
+            for (const Layer& layer : layers) {
+                const Matrix& W = layer.get_weights();
+                const Matrix& b = layer.get_biases();
+                velocity.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
+                velocity.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
+            }
+
+            for (int epoch = 0; epoch < epochs; ++epoch) {
+                BackwardResult sum;
+                for (const Layer& layer : layers) {
+                    const Matrix& W = layer.get_weights();
+                    const Matrix& b = layer.get_biases();
+                    sum.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
+                    sum.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
+                }
+
+                for (const Example& example : examples) {
+                    ForwardResult results = forward(example.x);
+                    Matrix error = results.activation_results.back() - example.y;
+                    BackwardResult gradients = backward(results, error);
+
+                    // add grads into this epochs sum
+                    for (size_t i = 0; i < layers.size(); ++i) {
+                        sum.weights[i] = sum.weights[i] + gradients.weights[i];
+                        sum.biases[i] = sum.biases[i] + gradients.biases[i];
+                    }
+                }
+
+                // momentum update using the sum
+                for (size_t i = 0; i < layers.size(); ++i) {
+                    velocity.weights[i] = momentum * velocity.weights[i] - step_scale * sum.weights[i];
+                    velocity.biases[i] = momentum * velocity.biases[i] - step_scale * sum.biases[i];
+
+                    // Update weights and biases
+                    Matrix new_weights = layers[i].get_weights() + velocity.weights[i];
+                    Matrix new_biases = layers[i].get_biases() + velocity.biases[i];
+                    layers[i].update_weights(new_weights);
+                    layers[i].update_biases(new_biases);
+                }
+            }
         }
 
 
