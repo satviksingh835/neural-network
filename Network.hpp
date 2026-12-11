@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <algorithm>
 #include "Matrix.hpp"
 #include "Layer.hpp"
 
@@ -34,7 +35,7 @@ class Network {
                 weighted_results.push_back(output.z);
             }
 
-            return {weighted_results, activation_results, x};
+            return {std::move(weighted_results), std::move(activation_results), x};
         }
 
         // hardcoded for ReLU for now -- incomplete too
@@ -44,9 +45,12 @@ class Network {
 
             Matrix deltaLast = 2.0 * error;
             biasGrads.push_back(deltaLast);
-            // weightGrads.push_back(deltaLast); should be: deltaLast * last layer's input
-            Matrix deltaI = error;
-            
+
+            int i = layers.size() - 2;
+            Matrix lastLayerInput = forward.activation_results[i];
+            weightGrads.push_back(deltaLast * lastLayerInput.T());
+
+            Matrix deltaI = Matrix();
 
             for (int i = layers.size() - 2; i >= 0; i--) {
                 Matrix diag = Matrix(forward.weighted_results[i].get_rows(), forward.weighted_results[i].get_rows());
@@ -55,7 +59,20 @@ class Network {
                 }
                 deltaI = diag * (layers[i + 1].get_weights().T() * deltaLast);
                 deltaLast = deltaI;
+
+                // Calculate weight gradients
+                const Matrix& input = (i == 0) ? forward.x : forward.activation_results[i-1];
+                weightGrads.push_back(deltaI * input.T());
+
+                // Calculate bias gradients
+                biasGrads.push_back(deltaI);
             }
+
+            // Reverse order
+            std::reverse(weightGrads.begin(), weightGrads.end());
+            std::reverse(biasGrads.begin(), biasGrads.end());
+
+            return {weightGrads, biasGrads};
 
         }
 
