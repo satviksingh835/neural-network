@@ -1,4 +1,5 @@
 #include "Matrix.hpp"
+#include "Activation.hpp"
 #include "Layer.hpp"
 #include "Network.hpp"
 #include <iostream>
@@ -6,11 +7,6 @@ using namespace std;
 typedef unsigned int uint;
 
 double squared_loss(double prediction, double target);
-
-double ReLU(double z) { return z > 0.0 ? z : 0.0; }
-double ReLU_derivative(double z) { return z > 0.0 ? 1.0 : 0.0; }
-double iden(double z) { return z; }
-double identity_derivative(double) { return 1.0; }
 
 double predict(const Network& net, const Matrix& x) {
     return net.forward(x).activation_results.back()[0][0];
@@ -36,8 +32,8 @@ int main() {
     b2[0][0] = 1;// start at random weights
 
     Network neuralNetwork;
-    neuralNetwork.add_layer(Layer(W1, b1, ReLU, ReLU_derivative));
-    neuralNetwork.add_layer(Layer(W2, b2, iden, identity_derivative));
+    neuralNetwork.add_layer(Layer(W1, b1, Activation::ReLU));
+    neuralNetwork.add_layer(Layer(W2, b2, Activation::Identity));
 
     constexpr int data[][3] = { {0, 0, 1},
                                 {0, 1, 0},
