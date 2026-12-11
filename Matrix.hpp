@@ -88,6 +88,8 @@ class Matrix {
 	Matrix(unsigned int rows, unsigned int cols)
 		: rows(rows), cols(cols), data(rows, std::vector<double>(cols, 0.0)) {}
 
+	Matrix() : Matrix(0, 0) {}
+	
 	unsigned int get_rows() const { return rows; }
 	unsigned int get_cols() const { return cols; }
 
