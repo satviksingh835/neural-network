@@ -38,7 +38,7 @@ int main() {
 
     constexpr int examples[][3] = {{0,0,1},
                                     {0, 1, 0},
-                                    {1, 0, 0},
+                                    {1, 0, 0}, 
                                     {1, 1, 1}};
     constexpr double learning_rate = 0.05;
     constexpr double momentum = 0.9;
