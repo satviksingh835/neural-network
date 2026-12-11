@@ -45,7 +45,7 @@ class Network {
             std::vector<Matrix> weightGrads;
             std::vector<Matrix> biasGrads;
 
-            Matrix deltaLast = 2.0 * error;
+            Matrix deltaLast = 2.0 * error; // needs to be changed if we switch to a different loss function
             for (uint j = 0; j < deltaLast.get_rows(); ++j) {
                 deltaLast[j][0] *= layers.back().derivative(forward.weighted_results.back()[j][0]);
             }

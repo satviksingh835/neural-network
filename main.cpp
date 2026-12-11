@@ -6,19 +6,8 @@
 using namespace std;
 typedef unsigned int uint;
 
-double squared_loss(double prediction, double target);
-
-double predict(const Network& net, const Matrix& x) {
-    return net.forward(x).activation_results.back()[0][0];
-}
-
-double mean_loss(const Network& net, const vector<Example>& examples) {
-    double total = 0.0;
-    for (const Example& e : examples) {
-        total += squared_loss(predict(net, e.x), e.y[0][0]);
-    }
-    return total / examples.size();
-}
+double predict(const Network& net, const Matrix& x);
+double mean_loss(const Network& net, const vector<Example>& examples);
 
 int main() {
     Matrix W1(2, 2), b1(2, 1);
@@ -60,7 +49,15 @@ int main() {
     cout << "Final mean squared loss " << mean_loss(neuralNetwork, examples) << '\n';
 }
 
-double squared_loss(double prediction, double target) {
-    const double error = prediction - target;
-    return error * error;
+double predict(const Network& net, const Matrix& x) {
+    return net.forward(x).activation_results.back()[0][0];
+}
+
+double mean_loss(const Network& net, const vector<Example>& examples) {
+    double total = 0.0;
+    for (const Example& e : examples) {
+        const double error = predict(net, e.x) - e.y[0][0];
+        total += error * error;
+    }
+    return total / examples.size();
 }
