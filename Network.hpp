@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <algorithm>
+#include <cstddef>
+#include <stdexcept>
 #include "Matrix.hpp"
 #include "Layer.hpp"
 
@@ -38,6 +40,25 @@ class Network {
             }
 
             return {std::move(weighted_results), std::move(activation_results), x};
+        }
+
+        double mean_squared_loss(const std::vector<Example>& examples) const {
+            if (examples.empty()) {
+                throw std::invalid_argument("Empty dataset, can't calculate loss");
+            }
+
+            double total = 0.0;
+            for (const Example& example : examples) {
+                const ForwardResult results = forward(example.x);
+                const Matrix& prediction = results.activation_results.back();
+                for (uint i = 0; i < prediction.get_rows(); ++i) {
+                    for (uint j = 0; j < prediction.get_cols(); ++j) {
+                        const double error = prediction[i][j] - example.y[i][j];
+                        total += error * error;
+                    }
+                }
+            }
+            return total / examples.size();
         }
 
         // hardcoded for ReLU for now -- incomplete too
@@ -80,11 +101,14 @@ class Network {
             return {weightGrads, biasGrads};
         }
 
-        void gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs) {
-            const double step_scale = learning_rate / examples.size();
-
+        std::vector<double> gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs) {
             if (examples.size() == 0) {
-                return;
+                return {};
+            }
+            const double step_scale = learning_rate / examples.size();
+            std::vector<double> loss_history;
+            if (epochs > 0) {
+                loss_history.reserve(static_cast<std::size_t>(epochs));
             }
 
             BackwardResult velocity;
@@ -125,7 +149,10 @@ class Network {
                     layers[i].update_weights(layers[i].get_weights() + velocity.weights[i]);
                     layers[i].update_biases(layers[i].get_biases() + velocity.biases[i]);
                 }
+
+                loss_history.push_back(mean_squared_loss(examples));
             }
+            return loss_history;
         }
 
 
