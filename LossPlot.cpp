@@ -5,7 +5,7 @@
 
 using namespace std;
 
-void drawLossPlot(const vector<double> loss_history) {
+void drawLossPlot(const vector<double>& loss_history) {
     if (loss_history.empty()) {
         return;
     }
