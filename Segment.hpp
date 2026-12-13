@@ -19,6 +19,16 @@ struct Segment {
 };
 
 // A pixel is ink if it is this much above the average of its neighbourhood.
+//
+// 0.02 rather than the 0.12 this started at, which suited only the one dataset
+// it was chosen on. Faint pencil never cleared 0.12 and whole strokes were
+// discarded before the network saw anything.
+//
+// Scaling this by the local standard deviation was tried, so that it would set
+// itself from the noise rather than be chosen. It does not work: the window is
+// only a few pixels across on a small image, so it sits inside a stroke, where
+// the deviation is large because of the ink itself. The offset then rises to
+// meet the stroke and erases it, taking CVL's single digits from 80% to 26%.
 inline constexpr double ADAPTIVE_OFFSET = 0.02;
 
 // The neighbourhood is this fraction of the shorter side of the page. It has to
@@ -28,6 +38,39 @@ inline constexpr double ADAPTIVE_WINDOW_FRACTION = 0.08;
 
 // Blobs smaller than this share of the largest are taken to be noise.
 inline constexpr double SEGMENT_NOISE_FRACTION = 0.08;
+
+// A blob this many times larger than the typical one is not a digit but the
+// scene around them.
+//
+// A photograph of a page catches more than the page: the desk beyond its edge,
+// a shadow across a corner, the dark band where the paper stops. Any of those
+// thresholds into one enormous blob, and because the noise floor above is a
+// share of the largest blob, that one region then deletes every real digit as
+// though it were a speck. Discarding the outsized blobs first means the floor
+// is set by a digit, which is what it was always meant to measure.
+inline constexpr double SEGMENT_BACKGROUND_MULTIPLE = 60.0;
+
+// Blobs this small a share of the largest are specks, not strokes. Deliberately
+// tiny: this only has to clear the one and two pixel flecks a camera leaves
+// across a sheet of paper, and anything more ambitious would eat the separated
+// strokes that the grouping rules are there to put back together.
+inline constexpr double SEGMENT_SPECK_FRACTION = 0.001;
+
+// A blob reaching this far across the whole image, and this deep into it, is
+// the scene rather than a digit.
+//
+// Area alone cannot tell the two apart. The dark band along the top of a
+// photographed sheet is some twenty times a digit, while the swirled security
+// printing on a cheque throws off blobs of every size up to sixty times one; no
+// single multiple keeps the digits on a cheque and still discards the desk
+// behind a photograph. What the band has and the swirls do not is reach: it
+// runs the full width of the frame, which no digit does, because a digit shares
+// its line with the others.
+//
+// Width alone, with no requirement on thickness. The band along the top of the
+// test photograph is the full 2268 wide and only 72 deep, under two percent of
+// the frame: asking scenery to also be tall would have missed it entirely.
+inline constexpr double SEGMENT_SPAN_FRACTION = 0.9;
 
 // Two blobs are taken to be strokes of the same digit when they share this much
 // of the narrower one's width.
@@ -118,7 +161,6 @@ inline GrayImage adaptive_threshold(const GrayImage& page,
                                + sums[top * stride + left];
             const double count = static_cast<double>(bottom - top + 1) * (right - left + 1);
             const double mean = count > 0.0 ? total / count : 0.0;
-
             mask.at(row, col) = page.at(row, col) > mean + offset ? page.at(row, col) : 0.0;
         }
     }
@@ -168,12 +210,63 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
         }
     }
 
-    const unsigned int largest = *std::max_element(areas.begin(), areas.end());
+    unsigned int biggest = 0;
+    for (unsigned int label = 1; label <= count; label++) {
+        if (started[label]) biggest = std::max(biggest, areas[label]);
+    }
+
+    // Specks first. A photograph of paper throws off thousands of one and two
+    // pixel blobs, and they have to go before anything is measured: any
+    // statistic taken across them describes the grain of the paper rather than
+    // the writing on it.
+    std::vector<unsigned int> substantial;
+    const unsigned int speck = std::max(3u, static_cast<unsigned int>(biggest * SEGMENT_SPECK_FRACTION));
+    for (unsigned int label = 1; label <= count; label++) {
+        if (started[label] && areas[label] >= speck) substantial.push_back(label);
+    }
+    if (substantial.empty()) {
+        return segments;
+    }
+
+    // Everything below needs several blobs to compare against each other. An
+    // image holding one cropped digit offers no such comparison, and that digit
+    // may well fill its frame in either direction, so judging it against the
+    // frame would throw away the only thing in the picture.
+    if (substantial.size() >= 3) {
+        // Anything reaching right across the frame is scenery: the edge of the
+        // desk, the band where the paper stops. Width only, and only here,
+        // where other blobs prove this one is not simply the subject.
+        const auto spansTheFrame = [&](const Bounds& box) {
+            const double width = box.right - box.left + 1;
+            return width >= page.width * SEGMENT_SPAN_FRACTION;
+        };
+        std::vector<unsigned int> onThePage;
+        for (unsigned int label : substantial) {
+            if (!spansTheFrame(boxes[label])) onThePage.push_back(label);
+        }
+        if (onThePage.size() >= 3) substantial = onThePage;
+    }
+
+    unsigned int ceiling = biggest;
+    if (substantial.size() >= 3) {
+        std::vector<unsigned int> sortedAreas;
+        for (unsigned int label : substantial) sortedAreas.push_back(areas[label]);
+        std::sort(sortedAreas.begin(), sortedAreas.end());
+        const unsigned int typical = sortedAreas[sortedAreas.size() / 2];
+        ceiling = static_cast<unsigned int>(typical * SEGMENT_BACKGROUND_MULTIPLE);
+    }
+
+    // Only now is the largest blob a digit rather than a desk, so only now does
+    // a share of it make a sensible floor.
+    unsigned int largest = 0;
+    for (unsigned int label : substantial) {
+        if (areas[label] <= ceiling) largest = std::max(largest, areas[label]);
+    }
     const unsigned int floor = static_cast<unsigned int>(largest * noiseFraction);
 
     std::vector<unsigned int> kept;
-    for (unsigned int label = 1; label <= count; label++) {
-        if (started[label] && areas[label] >= floor) kept.push_back(label);
+    for (unsigned int label : substantial) {
+        if (areas[label] >= floor && areas[label] <= ceiling) kept.push_back(label);
     }
     if (kept.empty()) {
         return segments;
