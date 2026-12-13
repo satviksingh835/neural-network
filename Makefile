@@ -5,7 +5,7 @@ BUILD    := build
 
 IMGUI    := external/imgui
 IMPLOT   := external/implot
-INCLUDES := -I$(IMGUI) -I$(IMGUI)/backends -I$(IMPLOT)
+INCLUDES := -I$(IMGUI) -I$(IMGUI)/backends -I$(IMPLOT) -Iexternal
 
 # GLFW comes from pkg-config where it is registered (Homebrew, most Linux
 # distributions); the fallback is a plain -lglfw for anything else.
@@ -43,6 +43,12 @@ BENCH_SRCS := bench.cpp
 BENCH_OBJS := $(addprefix $(BUILD)/,$(BENCH_SRCS:.cpp=.o))
 DEPS       += $(BENCH_OBJS:.o=.d)
 
+# digits reads images, so it needs stb, but no graphics yet.
+DIGITS      := digits
+DIGITS_SRCS := digits.cpp Image.cpp stb_image_impl.cpp
+DIGITS_OBJS := $(addprefix $(BUILD)/,$(DIGITS_SRCS:.cpp=.o))
+DEPS        += $(DIGITS_OBJS:.o=.d)
+
 .PHONY: all run run-bench clean
 
 all: $(TARGET)
@@ -51,6 +57,9 @@ $(TARGET): $(OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
 
 $(BENCH): $(BENCH_OBJS)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(DIGITS): $(DIGITS_OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/%.o: %.cpp
@@ -64,6 +73,6 @@ run-bench: $(BENCH)
 	./$(BENCH)
 
 clean:
-	rm -rf $(BUILD) $(TARGET) $(BENCH)
+	rm -rf $(BUILD) $(TARGET) $(BENCH) $(DIGITS)
 
 -include $(DEPS)
