@@ -405,6 +405,90 @@ inline GrayImage deslant(const GrayImage& image) {
     return straight;
 }
 
+// The stroke width every digit is brought to, in pixels of the DIGIT_SIZE
+// field. Measured across the training sets, a digit there is drawn with a
+// stroke of roughly this.
+inline constexpr double TARGET_STROKE = 2.6;
+
+// How far the width may be pushed, so that a bad measurement cannot dissolve a
+// digit or fill it in solid.
+inline constexpr double MAX_STROKE_STEPS = 1.5;
+
+// Roughly how thick the strokes are, from the ink's area against its outline.
+//
+// A stroke is long and thin, so its area is about its length times its width
+// while its outline is about twice its length: twice the area over the
+// perimeter recovers the width, without having to find the strokes themselves.
+inline double stroke_width(const GrayImage& image, double threshold = INK_THRESHOLD) {
+    unsigned int area = 0;
+    unsigned int edge = 0;
+    for (unsigned int row = 0; row < image.height; row++) {
+        for (unsigned int col = 0; col < image.width; col++) {
+            if (image.at(row, col) < threshold) continue;
+            area++;
+            const bool onEdge = row == 0 || col == 0 || row + 1 == image.height || col + 1 == image.width
+                || image.at(row - 1, col) < threshold || image.at(row + 1, col) < threshold
+                || image.at(row, col - 1) < threshold || image.at(row, col + 1) < threshold;
+            if (onEdge) edge++;
+        }
+    }
+    if (edge == 0) {
+        return 0.0;
+    }
+    return 2.0 * area / edge;
+}
+
+// One step of thickening (the brightest neighbour wins) or thinning (the
+// faintest does), over the four neighbours that share an edge.
+inline GrayImage grow_strokes(const GrayImage& image, bool thicken) {
+    GrayImage grown = image;
+    for (unsigned int row = 0; row < image.height; row++) {
+        for (unsigned int col = 0; col < image.width; col++) {
+            double value = image.at(row, col);
+            if (row > 0) value = thicken ? std::max(value, image.at(row - 1, col)) : std::min(value, image.at(row - 1, col));
+            if (col > 0) value = thicken ? std::max(value, image.at(row, col - 1)) : std::min(value, image.at(row, col - 1));
+            if (row + 1 < image.height) value = thicken ? std::max(value, image.at(row + 1, col)) : std::min(value, image.at(row + 1, col));
+            if (col + 1 < image.width) value = thicken ? std::max(value, image.at(row, col + 1)) : std::min(value, image.at(row, col + 1));
+            grown.at(row, col) = value;
+        }
+    }
+    return grown;
+}
+
+// Brings a digit's strokes to a common thickness.
+//
+// How hard someone presses, and with what, is theirs rather than the digit's:
+// archive/ is drawn in thick marker and the test photographs in a fine pen, so
+// the same 4 arrives as a bold shape from one and a wire frame from the other.
+// Each whole step changes the width by about two pixels, so the remainder is
+// blended, which also keeps the change gentle where the measurement is shaky.
+inline GrayImage normalize_stroke(const GrayImage& image) {
+    const double width = stroke_width(image);
+    if (width <= 0.0) {
+        return image;
+    }
+    double steps = (TARGET_STROKE - width) / 2.0;
+    steps = std::max(-MAX_STROKE_STEPS, std::min(MAX_STROKE_STEPS, steps));
+    if (std::abs(steps) < 0.1) {
+        return image;
+    }
+
+    const bool thicken = steps > 0.0;
+    double remaining = std::abs(steps);
+    GrayImage shaped = image;
+    while (remaining >= 1.0) {
+        shaped = grow_strokes(shaped, thicken);
+        remaining -= 1.0;
+    }
+    if (remaining > 0.01) {
+        const GrayImage partial = grow_strokes(shaped, thicken);
+        for (size_t i = 0; i < shaped.pixels.size(); i++) {
+            shaped.pixels[i] = shaped.pixels[i] * (1.0 - remaining) + partial.pixels[i] * remaining;
+        }
+    }
+    return shaped;
+}
+
 // Crop to the ink, scale into DIGIT_BOX keeping the aspect ratio, then centre
 // by centre of mass in a DIGIT_SIZE field.
 //
@@ -459,7 +543,9 @@ inline GrayImage normalize_digit(const GrayImage& image) {
             field.at(static_cast<unsigned int>(rowOffset) + row, static_cast<unsigned int>(colOffset) + col) = scaled.at(row, col);
         }
     }
-    return field;
+    // Last, on the finished field, so the target width is in the pixels the
+    // network actually sees rather than in whatever scale the source was.
+    return normalize_stroke(field);
 }
 
 // The image shifted and turned a little, sampled linearly, keeping its size.
