@@ -49,7 +49,7 @@ void report_per_label(const Network& net, const vector<Example>& examples);
 int main(int argc, char** argv) {
     const vector<string> arguments(argv + 1, argv + argc);
     if (arguments.empty()) {
-        cerr << "usage: digits train [per_class] [epochs] [learning_rate] [batch_size]\n"
+        cerr << "usage: digits train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
              << "       digits show <image>\n"
              << "       digits show <label> <count>\n"
              << "       digits check [per_class]\n"
@@ -71,12 +71,24 @@ int main(int argc, char** argv) {
         return selftest();
     }
     if (command == "train") {
+        // --no-plot anywhere in the arguments: train without opening the loss
+        // plot at the end, which otherwise blocks until the window is closed.
+        vector<string> settings;
+        bool plot = true;
+        for (size_t i = 1; i < arguments.size(); i++) {
+            if (arguments[i] == "--no-plot") {
+                plot = false;
+            } else {
+                settings.push_back(arguments[i]);
+            }
+        }
+
         // 0 images per class means every one of them.
-        const uint perClass = arguments.size() > 1 ? static_cast<uint>(stoul(arguments[1])) : 0;
-        const int epochs = arguments.size() > 2 ? stoi(arguments[2]) : 20;
-        const double learningRate = arguments.size() > 3 ? stod(arguments[3]) : 0.005;
-        const uint batchSize = arguments.size() > 4 ? static_cast<uint>(stoul(arguments[4])) : 32;
-        return train(perClass, epochs, learningRate, batchSize, true);
+        const uint perClass = settings.size() > 0 ? static_cast<uint>(stoul(settings[0])) : 0;
+        const int epochs = settings.size() > 1 ? stoi(settings[1]) : 20;
+        const double learningRate = settings.size() > 2 ? stod(settings[2]) : 0.005;
+        const uint batchSize = settings.size() > 3 ? static_cast<uint>(stoul(settings[3])) : 32;
+        return train(perClass, epochs, learningRate, batchSize, plot);
     }
 
     cerr << "unknown command: " << command << '\n';
@@ -203,7 +215,9 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
         Network net = build_network(dataset.inputs, HIDDEN, dataset.classes, gen);
 
         cout << "\n" << dataset.inputs << " -> " << HIDDEN << " -> " << dataset.classes
-             << ", batches of " << batchSize << ", learning rate " << learningRate
+             // defaultfloat: the fixed/setprecision(1) left over from the line
+             // above would otherwise print a 0.005 learning rate as "0.0".
+             << ", batches of " << batchSize << ", learning rate " << defaultfloat << learningRate
              << ", " << epochs << " epochs\n";
         cout << "  before training: " << setprecision(2) << accuracy(net, dataset.testing) << "% on the test split\n";
 
