@@ -49,6 +49,7 @@ int check_dataset(uint perClass);
 int train(uint perClass, int epochs, double learningRate, uint batchSize, bool plot);
 int selftest();
 int make_sheet(const string& path, const string& wanted, unsigned int seed);
+int train_combined(uint didaPerClass, int epochs, double learningRate, uint batchSize);
 int read_number(const string& path, bool art);
 Network build_network(uint inputs, uint hidden, uint outputs, mt19937& gen);
 void report_per_label(const Network& net, const vector<Example>& examples);
@@ -80,6 +81,13 @@ int main(int argc, char** argv) {
     }
     if (command == "selftest" && arguments.size() == 1) {
         return selftest();
+    }
+    if (command == "train-combined") {
+        const uint didaPerClass = arguments.size() > 1 ? static_cast<uint>(stoul(arguments[1])) : 2500;
+        const int epochs = arguments.size() > 2 ? stoi(arguments[2]) : 60;
+        const double learningRate = arguments.size() > 3 ? stod(arguments[3]) : 0.005;
+        const uint batchSize = arguments.size() > 4 ? static_cast<uint>(stoul(arguments[4])) : 32;
+        return train_combined(didaPerClass, epochs, learningRate, batchSize);
     }
     if (command == "read" && arguments.size() >= 2) {
         const bool art = find(arguments.begin(), arguments.end(), "--art") != arguments.end();
@@ -374,6 +382,125 @@ int selftest() {
         filesystem::remove(path);
 
         cout << "  ok\n";
+        return 0;
+    } catch (const exception& error) {
+        cerr << "error: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+// Trains on several datasets at once and validates on writers none of them
+// contain.
+//
+// The previous model scored 92.94% on a split of archive/ and 64% on CVL's
+// unseen writers. That 29 point gap is the whole point of this: a split taken
+// from inside one dataset shares its writers between training and testing, so
+// what it measures is the network recognising a hand it already knows.
+int train_combined(uint didaPerClass, int epochs, double learningRate, uint batchSize) {
+    try {
+        const string DIDA_ROOT = "archive 2/250000/250000_Final";
+        vector<DigitSource> sources;
+        sources.push_back({DATASET_ROOT, DigitLayout::DirectoryPerLabel, 0, "archive"});
+        if (filesystem::is_directory("cvl-single-digits/train")) {
+            sources.push_back({"cvl-single-digits/train", DigitLayout::LabelInFilename, 0, "CVL train"});
+        }
+        if (filesystem::is_directory(DIDA_ROOT)) {
+            sources.push_back({DIDA_ROOT, DigitLayout::DirectoryPerLabel, didaPerClass, "DIDA"});
+        }
+
+        cout << "Training sources:\n";
+        for (const DigitSource& source : sources) {
+            cout << "  " << left << setw(12) << source.name << source.root
+                 << (source.per_class > 0 ? "  (capped at " + to_string(source.per_class) + " per class)" : "")
+                 << '\n';
+        }
+
+        uint lastShown = 0;
+        const auto show = [&lastShown](uint done, uint total) {
+            if (done - lastShown < 2000 && done != total) return;
+            lastShown = done;
+            cout << "\r  loading " << done << " / " << total << flush;
+        };
+
+        const auto loadStart = chrono::steady_clock::now();
+        const Dataset training = load_digit_sources(sources, 1, show);
+        cout << "\r  " << training.training.size() << " training images loaded in "
+             << fixed << setprecision(1)
+             << chrono::duration<double>(chrono::steady_clock::now() - loadStart).count() << "s\n";
+
+        // Validation is CVL's own validation split, which its readme states is
+        // written by different people than its training split.
+        if (!filesystem::is_directory("cvl-single-digits/valid")) {
+            cerr << "error: cvl-single-digits/valid is needed to validate on unseen writers\n";
+            return 1;
+        }
+        const Dataset validation = load_digit_sources({{"cvl-single-digits/valid", DigitLayout::LabelInFilename, 0, "CVL valid"}}, 2);
+        cout << "  " << validation.training.size() << " validation images, writers in none of the above\n";
+
+        mt19937 gen(7);
+        Network net = build_network(training.inputs, HIDDEN, DIGIT_CLASSES, gen);
+        cout << "\n" << training.inputs << " -> " << HIDDEN << " -> " << DIGIT_CLASSES
+             << ", batches of " << batchSize << ", learning rate " << defaultfloat << learningRate
+             << ", at most " << epochs << " epochs\n";
+        cout << "  before training: " << fixed << setprecision(2)
+             << accuracy(net, validation.training) << "% on unseen writers\n";
+
+        constexpr int PATIENCE = 8;
+        double bestAccuracy = -1.0;
+        int bestEpoch = -1;
+        int sinceBest = 0;
+        Network best = net;
+
+        const auto watch = [&](int epoch, double loss) {
+            const double unseen = accuracy(net, validation.training);
+            cout << "  epoch " << setw(3) << (epoch + 1)
+                 << "   loss " << fixed << setprecision(4) << loss
+                 << "   unseen writers " << setprecision(2) << unseen << "%";
+            if (unseen > bestAccuracy) {
+                bestAccuracy = unseen;
+                bestEpoch = epoch + 1;
+                sinceBest = 0;
+                best = net;
+                cout << "   best";
+            } else {
+                sinceBest++;
+            }
+            cout << '\n';
+            if (sinceBest >= PATIENCE) {
+                cout << "  no improvement in " << PATIENCE << " epochs, stopping\n";
+                return false;
+            }
+            return true;
+        };
+
+        const auto trainStart = chrono::steady_clock::now();
+        const vector<double> history = net.stochastic_gradient_descent(
+            training.training, learningRate, 0.9, epochs, batchSize, 1, 1, watch);
+        const double elapsed = chrono::duration<double>(chrono::steady_clock::now() - trainStart).count();
+
+        if (bestEpoch > 0) {
+            net = best;
+            cout << "  keeping epoch " << bestEpoch << ", the best on unseen writers\n";
+        }
+        cout << "  trained in " << setprecision(1) << elapsed << "s\n";
+        if (!history.empty()) {
+            cout << "  loss " << setprecision(4) << history.front() << " -> " << history.back() << '\n';
+        }
+
+        cout << "\n  training set:   " << setprecision(2) << accuracy(net, training.training) << "%\n";
+        cout << "  unseen writers: " << accuracy(net, validation.training) << "%\n";
+        report_per_label(net, validation.training);
+
+        if (filesystem::exists(MODEL_PATH)) {
+            const string previous = MODEL_PATH + ".previous";
+            filesystem::remove(previous);
+            filesystem::rename(MODEL_PATH, previous);
+            cout << "\n  previous model kept as " << previous << '\n';
+        } else {
+            cout << '\n';
+        }
+        net.save(MODEL_PATH);
+        cout << "  model written to " << MODEL_PATH << '\n';
         return 0;
     } catch (const exception& error) {
         cerr << "error: " << error.what() << '\n';

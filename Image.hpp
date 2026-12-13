@@ -67,6 +67,39 @@ GrayImage load_ink(const std::string& path);
 // sheets; the network never reads one back through this.
 void save_ink_png(const GrayImage& image, const std::string& path);
 
+// Stretches the image so its faintest pixel is blank and its darkest is full
+// ink.
+//
+// Datasets disagree wildly about contrast: the images under archive/ average
+// 244 of 255, near-white paper, while DIDA's historical scans average 130 and
+// CVL's pencil sits somewhere between. A fixed ink threshold cannot serve all
+// three, and training on their mixture without this teaches the network that
+// one source's paper is another source's ink.
+//
+// An image with almost no range is left alone: it holds no digit, and
+// stretching it would turn its noise into strokes.
+inline GrayImage normalize_contrast(const GrayImage& image, double minimumRange = 0.1) {
+    if (image.empty()) {
+        return image;
+    }
+    double lowest = image.pixels[0];
+    double highest = image.pixels[0];
+    for (double value : image.pixels) {
+        lowest = std::min(lowest, value);
+        highest = std::max(highest, value);
+    }
+    if (highest - lowest < minimumRange) {
+        return image;
+    }
+
+    GrayImage stretched = image;
+    const double scale = 1.0 / (highest - lowest);
+    for (double& value : stretched.pixels) {
+        value = (value - lowest) * scale;
+    }
+    return stretched;
+}
+
 // Peels off edge rows and columns that are almost entirely ink, which is what a
 // scanning bar looks like and what a digit does not: a stroke reaching the edge
 // of the frame touches part of it, not nearly all of it. Works inwards from all
@@ -306,9 +339,12 @@ inline void ink_centre(const GrayImage& image, double& centreRow, double& centre
 // square would stretch a wide 7 and a narrow 1 by quite different amounts, and
 // the network would see two different shapes for the same digit.
 inline GrayImage normalize_digit(const GrayImage& image) {
-    // Strip any scanning bar first, or the ink box below would stretch to the
+    // Contrast first, so the thresholds below mean the same thing whatever the
+    // image came from.
+    const GrayImage stretched = normalize_contrast(image);
+    // Strip any scanning bar next, or the ink box below would stretch to the
     // whole frame and the digit would be scaled down to fit beside it.
-    const GrayImage trimmed = crop(image, trim_border_artifacts(image));
+    const GrayImage trimmed = crop(stretched, trim_border_artifacts(stretched));
     if (trimmed.empty()) {
         return GrayImage(DIGIT_SIZE, DIGIT_SIZE);
     }
