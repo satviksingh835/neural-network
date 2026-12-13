@@ -282,7 +282,10 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
             } else {
                 sinceBest++;
             }
-            cout << '\n';
+            // Flushed, not just newlined: redirected to a file, stdout is
+            // block buffered, so a long run would show nothing until its
+            // buffer filled and there would be no way to watch it.
+            cout << endl;
 
             if (sinceBest >= PATIENCE) {
                 cout << "  no improvement in " << PATIENCE << " epochs, stopping\n";
@@ -465,7 +468,10 @@ int train_combined(uint didaPerClass, int epochs, double learningRate, uint batc
             } else {
                 sinceBest++;
             }
-            cout << '\n';
+            // Flushed, not just newlined: redirected to a file, stdout is
+            // block buffered, so a long run would show nothing until its
+            // buffer filled and there would be no way to watch it.
+            cout << endl;
             if (sinceBest >= PATIENCE) {
                 cout << "  no improvement in " << PATIENCE << " epochs, stopping\n";
                 return false;
