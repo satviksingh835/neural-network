@@ -331,6 +331,80 @@ inline void ink_centre(const GrayImage& image, double& centreRow, double& centre
     centreCol = colSum / total;
 }
 
+// The strongest slant that will be corrected, as a horizontal shift per unit of
+// height. Beyond this the measurement is more likely to be describing a digit
+// that genuinely leans, a 1 or a 7, than a hand that writes at an angle.
+inline constexpr double MAX_DESLANT = 0.6;
+
+// Shears the digit upright.
+//
+// Handwriting leans, and by how much is a property of the writer rather than of
+// the digit: the same 5 from two people can differ more in slant than a 5
+// differs from a 6. Measuring the lean from the ink and taking it out leaves
+// the shape, which is the part worth comparing.
+//
+// The lean comes from the second moments of the ink. cov(x, y) over var(y) is
+// how far the ink shifts sideways for each row it rises, which is exactly the
+// shear that undoes it.
+inline GrayImage deslant(const GrayImage& image) {
+    if (image.empty()) {
+        return image;
+    }
+
+    double total = 0.0, meanRow = 0.0, meanCol = 0.0;
+    for (unsigned int row = 0; row < image.height; row++) {
+        for (unsigned int col = 0; col < image.width; col++) {
+            const double value = image.at(row, col);
+            total += value;
+            meanRow += value * row;
+            meanCol += value * col;
+        }
+    }
+    if (total <= 0.0) {
+        return image;
+    }
+    meanRow /= total;
+    meanCol /= total;
+
+    double covariance = 0.0, varianceRow = 0.0;
+    for (unsigned int row = 0; row < image.height; row++) {
+        for (unsigned int col = 0; col < image.width; col++) {
+            const double value = image.at(row, col);
+            covariance += value * (col - meanCol) * (row - meanRow);
+            varianceRow += value * (row - meanRow) * (row - meanRow);
+        }
+    }
+    if (varianceRow <= 0.0) {
+        return image;
+    }
+
+    double shear = -covariance / varianceRow;
+    shear = std::max(-MAX_DESLANT, std::min(MAX_DESLANT, shear));
+    if (std::abs(shear) < 0.02) {
+        return image;  // already upright; resampling would only blur it
+    }
+
+    // Widened to hold the sheared digit, since straightening a lean pushes the
+    // top and bottom out past the original frame.
+    const unsigned int margin = static_cast<unsigned int>(std::abs(shear) * image.height / 2.0) + 1;
+    GrayImage straight(image.width + 2 * margin, image.height);
+
+    for (unsigned int row = 0; row < image.height; row++) {
+        const double shift = shear * (row - meanRow);
+        for (unsigned int col = 0; col < straight.width; col++) {
+            // Where this output pixel came from, sampled linearly between the
+            // two source columns it falls between.
+            const double source = static_cast<double>(col) - margin - shift;
+            if (source < 0.0 || source >= image.width - 1.0) continue;
+            const unsigned int left = static_cast<unsigned int>(source);
+            const double fraction = source - left;
+            straight.at(row, col) = image.at(row, left) * (1.0 - fraction)
+                                  + image.at(row, left + 1) * fraction;
+        }
+    }
+    return straight;
+}
+
 // Crop to the ink, scale into DIGIT_BOX keeping the aspect ratio, then centre
 // by centre of mass in a DIGIT_SIZE field.
 //
@@ -354,7 +428,12 @@ inline GrayImage normalize_digit(const GrayImage& image) {
     if (bounds.empty()) {
         return GrayImage(DIGIT_SIZE, DIGIT_SIZE);
     }
-    const GrayImage cropped = crop(inner, bounds);
+    // Deslanted after cropping, so the lean is measured from the digit alone
+    // and not from whatever space surrounded it, and before scaling, while
+    // there are still pixels enough to shear without tearing the strokes.
+    const GrayImage straightened = deslant(crop(inner, bounds));
+    const Bounds straightBounds = find_ink_bounds(straightened);
+    const GrayImage cropped = straightBounds.empty() ? straightened : crop(straightened, straightBounds);
 
     const double longest = std::max(cropped.width, cropped.height);
     const double factor = DIGIT_BOX / longest;
