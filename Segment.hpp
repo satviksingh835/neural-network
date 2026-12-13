@@ -34,11 +34,14 @@ inline constexpr double SEGMENT_NOISE_FRACTION = 0.08;
 //
 // A digit is not always one connected run of ink: the bar of a 7, the lid of a
 // 5, the serif on a 1 are often separate strokes, and each would otherwise be
-// read as a digit of its own. Digits written side by side rarely sit on top of
-// each other to this degree, so the column they occupy is what tells them
-// apart. Slanted handwriting is where this gives way: two digits leaning into
-// each other's column merge into one.
-inline constexpr double SEGMENT_MERGE_OVERLAP = 0.5;
+// read as a digit of its own.
+//
+// The threshold is low on purpose. Digits written along a line sit beside each
+// other, never above each other, so two blobs sharing any real part of a column
+// are nearly always one digit seen in pieces. What stops this from swallowing a
+// neighbour is not this number but SEGMENT_MAX_ASPECT below, which refuses any
+// merge that would leave a box wider than a digit ever is.
+inline constexpr double SEGMENT_MERGE_OVERLAP = 0.15;
 
 // A blob this much smaller than another, and lying within SEGMENT_MERGE_GAP of
 // it, is taken to be a stroke of it rather than a digit of its own.
@@ -50,6 +53,22 @@ inline constexpr double SEGMENT_MERGE_OVERLAP = 0.5;
 // one.
 inline constexpr double SEGMENT_STROKE_AREA = 0.25;
 inline constexpr double SEGMENT_MERGE_GAP = 0.3;
+
+// Blobs standing this close, measured against their height, are one digit.
+//
+// Strokes of the same digit sit flush against each other; a 4 drawn in two
+// strokes leaves no gap at all between them. Digits written side by side leave
+// a real one. This catches the pair that neither rule above does: two strokes
+// of similar size, side by side, overlapping by almost nothing.
+inline constexpr double SEGMENT_TOUCHING_GAP = 0.08;
+
+// No merge may produce a box wider than this against its height.
+//
+// Handwritten digits are taller than they are wide, so a box that comes out
+// markedly wider than tall holds two of them. This is the guard that keeps the
+// rules above from running two neighbours together: without it, a pair of wide
+// digits that happen to be written close would merge into one.
+inline constexpr double SEGMENT_MAX_ASPECT = 1.1;
 
 // Thresholds each pixel against the mean of the window around it, rather than
 // against one value for the whole image.
@@ -172,6 +191,17 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
         groupAreas.push_back(areas[label]);
     }
 
+    // A shape no digit has: a flat bar, or a hairline. The lid of a 5 drawn as
+    // a separate stroke is the first; a sliver split off by thresholding is the
+    // second. Neither can stand as a digit, so neither is held to the rules
+    // that keep two real digits apart. A 1 is thin but nowhere near this thin,
+    // which is what the generous factor leaves room for.
+    const auto implausible = [](const Bounds& box) {
+        const double width = box.right - box.left + 1;
+        const double height = box.bottom - box.top + 1;
+        return width > height * 3.0 || height > width * 6.0;
+    };
+
     // The gap between two boxes along one axis, zero where they overlap.
     const auto gapBetween = [](unsigned int lowStart, unsigned int lowEnd,
                                unsigned int highStart, unsigned int highEnd) -> unsigned int {
@@ -198,14 +228,36 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
                 // Or: one is a small stroke lying right beside the other.
                 const unsigned int smaller = std::min(groupAreas[a], groupAreas[b]);
                 const unsigned int bigger = std::max(groupAreas[a], groupAreas[b]);
-                const Bounds& large = groupAreas[a] >= groupAreas[b] ? first : second;
-                const unsigned int reach = static_cast<unsigned int>(
-                    std::max(large.right - large.left + 1, large.bottom - large.top + 1) * SEGMENT_MERGE_GAP);
-                const bool isStroke = smaller < bigger * SEGMENT_STROKE_AREA
-                    && gapBetween(first.left, first.right, second.left, second.right) <= reach
-                    && gapBetween(first.top, first.bottom, second.top, second.bottom) <= reach;
+                // Reach is measured from the longest side of either box, not of
+                // the larger-area one: a hairline has almost no area but spans
+                // the digit it was split from.
+                const unsigned int span = std::max(
+                    std::max(first.right - first.left + 1, first.bottom - first.top + 1),
+                    std::max(second.right - second.left + 1, second.bottom - second.top + 1));
+                const unsigned int reach = static_cast<unsigned int>(span * SEGMENT_MERGE_GAP);
+                const unsigned int columnGap = gapBetween(first.left, first.right, second.left, second.right);
+                const unsigned int rowGap = gapBetween(first.top, first.bottom, second.top, second.bottom);
 
-                if (!sharesColumn && !isStroke) continue;
+                const bool eitherImplausible = implausible(first) || implausible(second);
+                const bool isStroke = (smaller < bigger * SEGMENT_STROKE_AREA || eitherImplausible)
+                    && columnGap <= reach && rowGap <= reach;
+
+                // Or: two strokes standing flush against each other.
+                const unsigned int taller = std::max(first.bottom - first.top + 1,
+                                                     second.bottom - second.top + 1);
+                const bool isTouching = columnGap <= taller * SEGMENT_TOUCHING_GAP
+                    && rowGap <= taller * SEGMENT_TOUCHING_GAP;
+
+                if (!sharesColumn && !isStroke && !isTouching) continue;
+
+                // Refuse a merge that would leave a box wider than a digit ever
+                // is: that is two digits, not one. Unless one of the two could
+                // not be a digit in the first place, in which case the merge is
+                // putting a stroke back where it came from and the resulting
+                // width says nothing.
+                const unsigned int mergedWidth = std::max(first.right, second.right) - std::min(first.left, second.left) + 1;
+                const unsigned int mergedHeight = std::max(first.bottom, second.bottom) - std::min(first.top, second.top) + 1;
+                if (!eitherImplausible && mergedWidth > mergedHeight * SEGMENT_MAX_ASPECT) continue;
 
                 groupAreas[a] += groupAreas[b];
                 groups[a].insert(groups[a].end(), groups[b].begin(), groups[b].end());

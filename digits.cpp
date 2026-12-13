@@ -43,7 +43,7 @@ int show_dataset(const string& label, uint count);
 int check_dataset(uint perClass);
 int train(uint perClass, int epochs, double learningRate, uint batchSize, bool plot);
 int selftest();
-int make_sheet(const string& path, const string& wanted);
+int make_sheet(const string& path, const string& wanted, unsigned int seed);
 int read_number(const string& path, bool art);
 Network build_network(uint inputs, uint hidden, uint outputs, mt19937& gen);
 void report_per_label(const Network& net, const vector<Example>& examples);
@@ -54,7 +54,7 @@ int main(int argc, char** argv) {
     const vector<string> arguments(argv + 1, argv + argc);
     if (arguments.empty()) {
         cerr << "usage: digits read <image> [--art]\n"
-             << "       digits sheet <out.png> [number]\n"
+             << "       digits sheet <out.png> [number] [seed]\n"
              << "       digits train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
              << "       digits show <image>\n"
              << "       digits show <label> <count>\n"
@@ -81,7 +81,9 @@ int main(int argc, char** argv) {
         return read_number(arguments[1], art);
     }
     if (command == "sheet" && arguments.size() >= 2) {
-        return make_sheet(arguments[1], arguments.size() > 2 ? arguments[2] : string());
+        const string wanted = arguments.size() > 2 ? arguments[2] : string();
+        const uint seed = arguments.size() > 3 ? static_cast<uint>(stoul(arguments[3])) : 0;
+        return make_sheet(arguments[1], wanted, seed);
     }
     if (command == "train") {
         // --no-plot anywhere in the arguments: train without opening the loss
@@ -367,9 +369,11 @@ int selftest() {
 // tested before a photograph of real handwriting exists. The digits are laid
 // out with clear gaps between them, which is the case the segmenter handles;
 // a photograph of touching handwriting is a harder case and a known limit.
-int make_sheet(const string& path, const string& wanted) {
+int make_sheet(const string& path, const string& wanted, unsigned int seed) {
     try {
-        mt19937 gen(random_device{}());
+        // A given seed draws the same digit images at the same sizes, so a
+        // sheet that segments wrongly can be looked at twice.
+        mt19937 gen(seed != 0 ? seed : random_device{}());
 
         string number = wanted;
         if (number.empty()) {
