@@ -462,6 +462,50 @@ inline GrayImage normalize_digit(const GrayImage& image) {
     return field;
 }
 
+// The image shifted and turned a little, sampled linearly, keeping its size.
+//
+// Used to ask the network the same question several ways: a digit sitting a
+// pixel or two off centre, or leaning a degree or two further, is the same
+// digit, and where the network is unsure those answers disagree. Averaging them
+// is steadier than trusting the one framing the segmenter happened to produce.
+inline GrayImage nudge(const GrayImage& image, double shiftCol, double shiftRow, double degrees) {
+    if (image.empty()) {
+        return image;
+    }
+    const double radians = degrees * 3.14159265358979323846 / 180.0;
+    const double cosine = std::cos(radians);
+    const double sine = std::sin(radians);
+    const double centreCol = (image.width - 1) / 2.0;
+    const double centreRow = (image.height - 1) / 2.0;
+
+    GrayImage moved(image.width, image.height);
+    for (unsigned int row = 0; row < image.height; row++) {
+        for (unsigned int col = 0; col < image.width; col++) {
+            // Worked backwards, from each output pixel to where it came from,
+            // so every one of them is filled.
+            const double x = col - centreCol - shiftCol;
+            const double y = row - centreRow - shiftRow;
+            const double sourceCol = cosine * x + sine * y + centreCol;
+            const double sourceRow = -sine * x + cosine * y + centreRow;
+            if (sourceCol < 0.0 || sourceRow < 0.0 ||
+                sourceCol > image.width - 1.0 || sourceRow > image.height - 1.0) continue;
+
+            const unsigned int left = static_cast<unsigned int>(sourceCol);
+            const unsigned int top = static_cast<unsigned int>(sourceRow);
+            const unsigned int right = std::min(image.width - 1, left + 1);
+            const unsigned int bottom = std::min(image.height - 1, top + 1);
+            const double fx = sourceCol - left;
+            const double fy = sourceRow - top;
+
+            moved.at(row, col) = image.at(top, left) * (1 - fx) * (1 - fy)
+                               + image.at(top, right) * fx * (1 - fy)
+                               + image.at(bottom, left) * (1 - fx) * fy
+                               + image.at(bottom, right) * fx * fy;
+        }
+    }
+    return moved;
+}
+
 // Flattened row by row into the column vector the network takes as input.
 inline Matrix to_column(const GrayImage& image) {
     Matrix column(image.width * image.height, 1);

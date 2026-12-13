@@ -595,6 +595,31 @@ int make_sheet(const string& path, const string& wanted, unsigned int seed) {
     }
 }
 
+// The framings each digit is shown in: as it came, then shifted a pixel each
+// way and turned a few degrees either side. Small enough that every one is
+// still plainly the same digit, which is the point: where the network is sure,
+// they agree and the average changes nothing, and where it is not, they
+// disagree and the average is steadier than any single one of them.
+struct Nudge { double col; double row; double degrees; };
+const vector<Nudge> VIEWS = {
+    {0.0, 0.0, 0.0},
+    {-1.0, 0.0, 0.0}, {1.0, 0.0, 0.0},
+    {0.0, -1.0, 0.0}, {0.0, 1.0, 0.0},
+    {0.0, 0.0, -7.0}, {0.0, 0.0, 7.0},
+};
+
+// Averages the network's answer over those framings.
+Matrix classify(const Network& net, const GrayImage& digit) {
+    Matrix total(DIGIT_CLASSES, 1);
+    for (const Nudge& view : VIEWS) {
+        const GrayImage framed = (view.col == 0.0 && view.row == 0.0 && view.degrees == 0.0)
+            ? digit : nudge(digit, view.col, view.row, view.degrees);
+        const ForwardResult results = net.forward(to_column(framed));
+        total += results.activation_results.back();
+    }
+    return total * (1.0 / VIEWS.size());
+}
+
 // The demo: find the digits on a page, read each one, print the number.
 int read_number(const string& path, bool art) {
     try {
@@ -614,9 +639,9 @@ int read_number(const string& path, bool art) {
         string number;
         vector<double> confidences;
         for (const Segment& segment : segments) {
-            const ForwardResult results = net.forward(to_column(segment.digit));
+            const Matrix averaged = classify(net, segment.digit);
             double confidence = 0.0;
-            const uint predicted = best_label(results.activation_results.back(), confidence);
+            const uint predicted = best_label(averaged, confidence);
             number += static_cast<char>('0' + predicted);
             confidences.push_back(confidence);
         }
