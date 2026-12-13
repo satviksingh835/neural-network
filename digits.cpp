@@ -37,6 +37,11 @@ const string MODEL_PATH = "digits.model";
 // narrow enough that an epoch over the whole dataset stays in seconds.
 constexpr uint HIDDEN = 128;
 
+// Below this, the output the network settled on was barely ahead of the others.
+// A sigmoid output near 0.5 means it is unconvinced, and that usually means the
+// segment it was handed was not a clean digit.
+constexpr double WEAK_CONFIDENCE = 0.5;
+
 vector<string> list_images(const string& directory, uint limit);
 int show_image(const string& path);
 int show_dataset(const string& label, uint count);
@@ -298,8 +303,19 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
         cout << "  test split:     " << accuracy(net, dataset.testing) << "%\n";
         report_per_label(net, dataset.testing);
 
+        // Keep the model this one replaces. A short run started to check
+        // something unrelated will otherwise quietly overwrite the result of a
+        // long one, and the only sign is the demo suddenly reading badly.
+        if (filesystem::exists(MODEL_PATH)) {
+            const string previous = MODEL_PATH + ".previous";
+            filesystem::remove(previous);
+            filesystem::rename(MODEL_PATH, previous);
+            cout << "\n  previous model kept as " << previous << '\n';
+        } else {
+            cout << '\n';
+        }
         net.save(MODEL_PATH);
-        cout << "\n  model written to " << MODEL_PATH << '\n';
+        cout << "  model written to " << MODEL_PATH << '\n';
 
         if (plot && !history.empty() && !showLossPlotWindow(history)) {
             cerr << "could not open the training loss plot window\n";
@@ -481,14 +497,17 @@ int read_number(const string& path, bool art) {
             cout << "  " << setw(8) << number[i]
                  << setw(16) << ("x=" + to_string(box.left) + ",y=" + to_string(box.top))
                  << setw(14) << (to_string(box.width()) + "x" + to_string(box.height()))
-                 << fixed << setprecision(2) << confidences[i] << '\n';
+                 << fixed << setprecision(2) << confidences[i]
+                 // Marked rather than hidden: the digit is still the best guess
+                 // available, but it is the one to doubt if the number is wrong.
+                 << (confidences[i] < WEAK_CONFIDENCE ? "   unsure" : "") << '\n';
         }
 
         // A low confidence is the signal worth acting on: it says the network
         // was unsure, which usually means the segment it was given was not a
         // clean digit.
         const double weakest = *min_element(confidences.begin(), confidences.end());
-        if (weakest < 0.5) {
+        if (weakest < WEAK_CONFIDENCE) {
             cout << "\n  the weakest reading is " << setprecision(2) << weakest
                  << "; run again with --art to see what the network was given\n";
         }

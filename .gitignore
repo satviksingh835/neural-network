@@ -1,10 +1,12 @@
 /main
 /bench
+/digits
 *.exe
 build/
 *.o
 *.d
 .DS_Store
-digits
 archive/
 imgui.ini
+digits.model.previous
+digits.selftest.model
