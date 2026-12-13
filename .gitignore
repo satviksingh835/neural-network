@@ -1,4 +1,5 @@
 /main
+/bench
 *.exe
 build/
 *.o

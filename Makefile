@@ -37,12 +37,21 @@ SRCS     := main.cpp LossPlot.cpp LossPlotUI.cpp \
 OBJS     := $(addprefix $(BUILD)/,$(SRCS:.cpp=.o))
 DEPS     := $(OBJS:.o=.d)
 
-.PHONY: all run clean
+# bench only needs the headers, so it links neither GLFW nor OpenGL.
+BENCH      := bench
+BENCH_SRCS := bench.cpp
+BENCH_OBJS := $(addprefix $(BUILD)/,$(BENCH_SRCS:.cpp=.o))
+DEPS       += $(BENCH_OBJS:.o=.d)
+
+.PHONY: all run run-bench clean
 
 all: $(TARGET)
 
 $(TARGET): $(OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
+
+$(BENCH): $(BENCH_OBJS)
+	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
@@ -51,7 +60,10 @@ $(BUILD)/%.o: %.cpp
 run: all
 	./$(TARGET)
 
+run-bench: $(BENCH)
+	./$(BENCH)
+
 clean:
-	rm -rf $(BUILD) $(TARGET)
+	rm -rf $(BUILD) $(TARGET) $(BENCH)
 
 -include $(DEPS)

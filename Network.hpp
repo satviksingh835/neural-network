@@ -61,47 +61,66 @@ class Network {
             return total / examples.size();
         }
 
-        // hardcoded for ReLU for now -- incomplete too
-        BackwardResult backward(const ForwardResult& forward, const Matrix& error) const {
-            std::vector<Matrix> weightGrads;
-            std::vector<Matrix> biasGrads;
-
-            Matrix deltaLast = 2.0 * error; // needs to be changed if we switch to a different loss function
-            for (uint j = 0; j < deltaLast.get_rows(); ++j) {
-                deltaLast[j][0] *= layers.back().derivative(forward.weighted_results.back()[j][0]);
+        // A zeroed set of gradient matrices shaped like the network's own
+        // weights and biases, ready to accumulate into.
+        BackwardResult zero_gradients() const {
+            BackwardResult zero;
+            for (const Layer& layer : layers) {
+                const Matrix& W = layer.get_weights();
+                const Matrix& b = layer.get_biases();
+                zero.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
+                zero.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
             }
-            biasGrads.push_back(deltaLast);
-
-            int i = layers.size() - 2;
-            Matrix lastLayerInput = forward.activation_results[i];
-            weightGrads.push_back(deltaLast * lastLayerInput.T());
-
-            Matrix deltaI = Matrix();
-
-            for (int i = layers.size() - 2; i >= 0; i--) {
-                Matrix diag = Matrix(forward.weighted_results[i].get_rows(), forward.weighted_results[i].get_rows());
-                for (uint j = 0; j < diag.get_rows(); ++j) {
-                    diag[j][j] = layers[i].derivative(forward.weighted_results[i][j][0]);
-                }
-                deltaI = diag * (layers[i + 1].get_weights().T() * deltaLast);
-                deltaLast = deltaI;
-
-                // Calculate weight gradients
-                const Matrix& input = (i == 0) ? forward.x : forward.activation_results[i-1];
-                weightGrads.push_back(deltaI * input.T());
-
-                // Calculate bias gradients
-                biasGrads.push_back(deltaI);
-            }
-
-            // Reverse order
-            std::reverse(weightGrads.begin(), weightGrads.end());
-            std::reverse(biasGrads.begin(), biasGrads.end());
-
-            return {weightGrads, biasGrads};
+            return zero;
         }
 
-        std::vector<double> gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs) {
+        // Adds one example's gradients straight into `sum`. Training spends most
+        // of its time here, and the weight gradient is the biggest matrix in the
+        // pass, so it is accumulated in place: handing back a fresh set per
+        // example would allocate and free it millions of times over a run.
+        void accumulate_gradients(const ForwardResult& forward, const Matrix& error, BackwardResult& sum) const {
+            if (layers.empty()) {
+                return;
+            }
+            const size_t last = layers.size() - 1;
+
+            // delta starts as the derivative of the loss, so this line is what
+            // changes if we switch away from the squared error.
+            Matrix delta = 2.0 * error;
+            for (uint j = 0; j < delta.get_rows(); ++j) {
+                delta[j][0] *= layers[last].derivative(forward.weighted_results[last][j][0]);
+            }
+            const Matrix& lastInput = (layers.size() >= 2) ? forward.activation_results[last - 1] : forward.x;
+            sum.weights[last].add_outer_product(delta, lastInput);
+            sum.biases[last] += delta;
+
+            for (int i = static_cast<int>(layers.size()) - 2; i >= 0; i--) {
+                // The old code built a full diagonal matrix of derivatives and
+                // multiplied by it. That is an n-by-n allocation and n*n
+                // multiplies to do the work of n scalings, so scale in place.
+                Matrix propagated = layers[i + 1].get_weights().transpose_times(delta);
+                for (uint j = 0; j < propagated.get_rows(); ++j) {
+                    propagated[j][0] *= layers[i].derivative(forward.weighted_results[i][j][0]);
+                }
+                delta = std::move(propagated);
+
+                const Matrix& input = (i == 0) ? forward.x : forward.activation_results[i - 1];
+                sum.weights[i].add_outer_product(delta, input);
+                sum.biases[i] += delta;
+            }
+        }
+
+        BackwardResult backward(const ForwardResult& forward, const Matrix& error) const {
+            BackwardResult gradients = zero_gradients();
+            accumulate_gradients(forward, error, gradients);
+            return gradients;
+        }
+
+        // loss_interval controls how often the loss is measured. Measuring it is
+        // a second pass over the whole dataset, which on anything bigger than a
+        // truth table costs as much as the training pass itself, so it is worth
+        // doing every few epochs instead of every one.
+        std::vector<double> gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs, int loss_interval = 1) {
             if (examples.size() == 0) {
                 return {};
             }
@@ -111,46 +130,38 @@ class Network {
                 loss_history.reserve(static_cast<std::size_t>(epochs));
             }
 
-            BackwardResult velocity;
-            for (const Layer& layer : layers) {
-                const Matrix& W = layer.get_weights();
-                const Matrix& b = layer.get_biases();
-                velocity.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
-                velocity.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
-            }
+            BackwardResult velocity = zero_gradients();
+            // Allocated once and zeroed per epoch, rather than rebuilt each time.
+            BackwardResult sum = zero_gradients();
 
             for (int epoch = 0; epoch < epochs; ++epoch) {
-                BackwardResult sum;
-                for (const Layer& layer : layers) {
-                    const Matrix& W = layer.get_weights();
-                    const Matrix& b = layer.get_biases();
-                    sum.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
-                    sum.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
+                for (size_t i = 0; i < layers.size(); ++i) {
+                    sum.weights[i].fill_zero();
+                    sum.biases[i].fill_zero();
                 }
 
                 for (const Example& example : examples) {
                     ForwardResult results = forward(example.x);
                     Matrix error = results.activation_results.back() - example.y;
-                    BackwardResult gradients = backward(results, error);
-
-                    // add grads into this epochs sum
-                    for (size_t i = 0; i < layers.size(); ++i) {
-                        sum.weights[i] = sum.weights[i] + gradients.weights[i];
-                        sum.biases[i] = sum.biases[i] + gradients.biases[i];
-                    }
+                    accumulate_gradients(results, error, sum);
                 }
 
                 // momentum update using the sum
                 for (size_t i = 0; i < layers.size(); ++i) {
-                    velocity.weights[i] = momentum * velocity.weights[i] - step_scale * sum.weights[i];
-                    velocity.biases[i] = momentum * velocity.biases[i] - step_scale * sum.biases[i];
+                    velocity.weights[i] *= momentum;
+                    velocity.weights[i] -= step_scale * sum.weights[i];
+                    velocity.biases[i] *= momentum;
+                    velocity.biases[i] -= step_scale * sum.biases[i];
 
                     // Update weights and biases
                     layers[i].update_weights(layers[i].get_weights() + velocity.weights[i]);
                     layers[i].update_biases(layers[i].get_biases() + velocity.biases[i]);
                 }
 
-                loss_history.push_back(mean_squared_loss(examples));
+                const bool measure = loss_interval <= 1 || epoch % loss_interval == 0 || epoch == epochs - 1;
+                if (measure) {
+                    loss_history.push_back(mean_squared_loss(examples));
+                }
             }
             return loss_history;
         }
