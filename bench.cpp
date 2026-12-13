@@ -115,6 +115,87 @@ void run_checks() {
     check(column.size() == 5 && near(column[3], tall[3][2]), "get_col");
 }
 
+// The gradients backward() reports, checked against the slope of the loss
+// measured directly. This is the check that matters for the rewrite: a wrong
+// gradient still trains, just towards nothing in particular.
+void run_gradient_check() {
+    cout << "\nGradient check (analytic against finite difference)\n";
+
+    mt19937 gen(31);
+    constexpr uint IN = 6, HID = 5, OUT = 3;
+
+    Matrix w1 = filled(HID, IN, gen), b1 = filled(HID, 1, gen);
+    Matrix w2 = filled(OUT, HID, gen), b2 = filled(OUT, 1, gen);
+    Network net;
+    // LeakyReLU rather than ReLU: a finite difference across the kink at zero
+    // measures a slope the derivative does not claim to have, which would make
+    // a correct gradient look wrong.
+    net.add_layer(Layer(w1, b1, Activation::LeakyReLU));
+    net.add_layer(Layer(w2, b2, Activation::Identity));
+
+    vector<Example> examples;
+    for (uint i = 0; i < 4; i++) {
+        examples.push_back({filled(IN, 1, gen), filled(OUT, 1, gen)});
+    }
+
+    // Sum of the per-example gradients, which is what gradient_descent steps on.
+    BackwardResult analytic = net.zero_gradients();
+    for (const Example& example : examples) {
+        const ForwardResult results = net.forward(example.x);
+        const Matrix error = results.activation_results.back() - example.y;
+        net.accumulate_gradients(results, error, analytic);
+    }
+
+    const double step = 1e-6;
+    double worstWeight = 0.0, worstBias = 0.0;
+    for (uint layer = 0; layer < 2; layer++) {
+        const Matrix& weights = (layer == 0) ? w1 : w2;
+        for (uint i = 0; i < weights.get_rows(); i++) {
+            for (uint j = 0; j < weights.get_cols(); j++) {
+                Matrix up = weights, down = weights;
+                up[i][j] += step;
+                down[i][j] -= step;
+
+                Network high, low;
+                high.add_layer(Layer(layer == 0 ? up : w1, b1, Activation::LeakyReLU));
+                high.add_layer(Layer(layer == 0 ? w2 : up, b2, Activation::Identity));
+                low.add_layer(Layer(layer == 0 ? down : w1, b1, Activation::LeakyReLU));
+                low.add_layer(Layer(layer == 0 ? w2 : down, b2, Activation::Identity));
+
+                // mean_squared_loss divides by the example count; the gradient
+                // does not, so scale the slope back up to match.
+                const double count = static_cast<double>(examples.size());
+                const double slope = (high.mean_squared_loss(examples) - low.mean_squared_loss(examples)) * count / (2.0 * step);
+                worstWeight = max(worstWeight, abs(slope - analytic.weights[layer][i][j]));
+            }
+        }
+    }
+
+    for (uint layer = 0; layer < 2; layer++) {
+        const Matrix& biases = (layer == 0) ? b1 : b2;
+        for (uint i = 0; i < biases.get_rows(); i++) {
+            Matrix up = biases, down = biases;
+            up[i][0] += step;
+            down[i][0] -= step;
+
+            Network high, low;
+            high.add_layer(Layer(w1, layer == 0 ? up : b1, Activation::LeakyReLU));
+            high.add_layer(Layer(w2, layer == 0 ? b2 : up, Activation::Identity));
+            low.add_layer(Layer(w1, layer == 0 ? down : b1, Activation::LeakyReLU));
+            low.add_layer(Layer(w2, layer == 0 ? b2 : down, Activation::Identity));
+
+            const double count = static_cast<double>(examples.size());
+            const double slope = (high.mean_squared_loss(examples) - low.mean_squared_loss(examples)) * count / (2.0 * step);
+            worstBias = max(worstBias, abs(slope - analytic.biases[layer][i][0]));
+        }
+    }
+
+    cout << "  largest weight gradient error " << worstWeight << '\n';
+    cout << "  largest bias gradient error   " << worstBias << '\n';
+    check(worstWeight < 1e-4, "weight gradients match the measured slope");
+    check(worstBias < 1e-4, "bias gradients match the measured slope");
+}
+
 // A 784 -> 128 -> 10 network with He-initialised weights, matching how main.cpp
 // sets its own up.
 Network build_network(mt19937& gen) {
@@ -233,14 +314,110 @@ void run_timings() {
     report_projection("+ loss pass every epoch", epochPer + forwardPer);
 }
 
+// Ten Gaussian clusters in 784 dimensions, one per class: a learnable stand-in
+// for the digit set that needs no files on disk. Comparing the two optimisers
+// here says how they will behave on the real data without training on it.
+vector<Example> make_clusters(uint perClass, mt19937& gen) {
+    // Entries stay in [0, 1] like the normalised pixels the real inputs will
+    // be. Unit-normal features at this width make the weighted sums an order
+    // of magnitude larger and the same learning rate diverges, which says
+    // nothing about the optimiser and everything about the scale.
+    uniform_real_distribution<double> pixel(0.0, 1.0);
+    normal_distribution<double> noise(0.0, 0.15);
+
+    vector<Matrix> centres;
+    for (uint c = 0; c < OUTPUTS; c++) {
+        Matrix centre(INPUTS, 1);
+        for (uint j = 0; j < INPUTS; j++) centre[j][0] = pixel(gen);
+        centres.push_back(centre);
+    }
+
+    vector<Example> examples;
+    for (uint c = 0; c < OUTPUTS; c++) {
+        for (uint i = 0; i < perClass; i++) {
+            Matrix x(INPUTS, 1);
+            for (uint j = 0; j < INPUTS; j++) {
+                x[j][0] = std::min(1.0, std::max(0.0, centres[c][j][0] + noise(gen)));
+            }
+            Matrix y(OUTPUTS, 1);
+            y[c][0] = 1.0;
+            examples.push_back({x, y});
+        }
+    }
+    shuffle(examples.begin(), examples.end(), gen);
+    return examples;
+}
+
+double accuracy(const Network& net, const vector<Example>& examples) {
+    uint correct = 0;
+    for (const Example& example : examples) {
+        // Hold the whole result: binding a reference to .back() of a temporary
+        // leaves it dangling as soon as the statement ends.
+        const ForwardResult results = net.forward(example.x);
+        const Matrix& prediction = results.activation_results.back();
+        uint best = 0, want = 0;
+        for (uint i = 1; i < prediction.get_rows(); i++) {
+            if (prediction[i][0] > prediction[best][0]) best = i;
+        }
+        for (uint i = 1; i < example.y.get_rows(); i++) {
+            if (example.y[i][0] > example.y[want][0]) want = i;
+        }
+        if (best == want) correct++;
+    }
+    return 100.0 * correct / examples.size();
+}
+
+void run_convergence() {
+    mt19937 gen(23);
+    const vector<Example> examples = make_clusters(60, gen);
+    constexpr int EPOCHS = 20;
+    // 0.05 diverges to nan within three epochs at this width, and 0.01 still
+    // does for the full batch. Both optimisers are stable here, so the
+    // comparison is between them and not between two step sizes.
+    constexpr double LEARNING_RATE = 0.005;
+    constexpr double MOMENTUM = 0.9;
+
+    cout << "\nConvergence over " << EPOCHS << " epochs on " << examples.size()
+         << " synthetic examples (10 classes, chance = 10%)\n";
+    cout << "  " << left << setw(24) << "optimiser" << setw(14) << "updates"
+         << setw(14) << "seconds" << setw(14) << "loss" << "accuracy\n";
+
+    {
+        mt19937 initGen(5);
+        Network net = build_network(initGen);
+        const auto start = chrono::steady_clock::now();
+        const vector<double> history = net.gradient_descent(examples, LEARNING_RATE, MOMENTUM, EPOCHS, EPOCHS + 1);
+        const double elapsed = seconds_since(start);
+        cout << "  " << setw(24) << "full batch" << setw(14) << EPOCHS << setw(14)
+             << (to_string(elapsed).substr(0, 5) + "s") << setw(14)
+             << (history.empty() ? string("-") : to_string(history.back()).substr(0, 7))
+             << accuracy(net, examples) << "%\n";
+    }
+
+    for (uint batch : {32u, 64u}) {
+        mt19937 initGen(5);
+        Network net = build_network(initGen);
+        const auto start = chrono::steady_clock::now();
+        const vector<double> history = net.stochastic_gradient_descent(examples, LEARNING_RATE, MOMENTUM, EPOCHS, batch, 1, EPOCHS + 1);
+        const double elapsed = seconds_since(start);
+        const uint updates = EPOCHS * ((examples.size() + batch - 1) / batch);
+        cout << "  " << setw(24) << ("mini batch " + to_string(batch)) << setw(14) << updates << setw(14)
+             << (to_string(elapsed).substr(0, 5) + "s") << setw(14)
+             << (history.empty() ? string("-") : to_string(history.back()).substr(0, 7))
+             << accuracy(net, examples) << "%\n";
+    }
+}
+
 }  // namespace
 
 int main() {
     run_checks();
+    run_gradient_check();
     if (failures > 0) {
         cout << "\n" << failures << " check(s) failed, skipping timings.\n";
         return 1;
     }
     run_timings();
+    run_convergence();
     return 0;
 }

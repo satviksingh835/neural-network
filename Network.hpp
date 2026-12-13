@@ -3,6 +3,8 @@
 #include <vector>
 #include <algorithm>
 #include <cstddef>
+#include <numeric>
+#include <random>
 #include <stdexcept>
 #include "Matrix.hpp"
 #include "Layer.hpp"
@@ -156,6 +158,69 @@ class Network {
                     // Update weights and biases
                     layers[i].update_weights(layers[i].get_weights() + velocity.weights[i]);
                     layers[i].update_biases(layers[i].get_biases() + velocity.biases[i]);
+                }
+
+                const bool measure = loss_interval <= 1 || epoch % loss_interval == 0 || epoch == epochs - 1;
+                if (measure) {
+                    loss_history.push_back(mean_squared_loss(examples));
+                }
+            }
+            return loss_history;
+        }
+
+        // Mini-batch stochastic gradient descent.
+        //
+        // gradient_descent sums over every example and then takes a single step,
+        // so on a dataset of thousands one epoch buys one update and converging
+        // takes hundreds of epochs. Here the step is taken every batch_size
+        // examples, which turns one epoch over 21,555 images into hundreds of
+        // updates and gets to the same place in a fraction of the passes. The
+        // order is reshuffled each epoch so the batches differ between them.
+        std::vector<double> stochastic_gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs, unsigned int batch_size, unsigned int seed = 0, int loss_interval = 1) {
+            if (examples.empty() || batch_size == 0) {
+                return {};
+            }
+            std::vector<double> loss_history;
+            if (epochs > 0) {
+                loss_history.reserve(static_cast<std::size_t>(epochs));
+            }
+
+            BackwardResult velocity = zero_gradients();
+            BackwardResult sum = zero_gradients();
+
+            std::vector<std::size_t> order(examples.size());
+            std::iota(order.begin(), order.end(), 0);
+            std::mt19937 gen(seed);
+
+            for (int epoch = 0; epoch < epochs; ++epoch) {
+                std::shuffle(order.begin(), order.end(), gen);
+
+                for (std::size_t start = 0; start < order.size(); start += batch_size) {
+                    const std::size_t stop = std::min(order.size(), start + batch_size);
+                    for (std::size_t i = 0; i < layers.size(); ++i) {
+                        sum.weights[i].fill_zero();
+                        sum.biases[i].fill_zero();
+                    }
+
+                    for (std::size_t k = start; k < stop; ++k) {
+                        const Example& example = examples[order[k]];
+                        ForwardResult results = forward(example.x);
+                        Matrix error = results.activation_results.back() - example.y;
+                        accumulate_gradients(results, error, sum);
+                    }
+
+                    // Scale by this batch's size, not batch_size, so the last
+                    // batch of an uneven split does not take an outsized step.
+                    const double step_scale = learning_rate / static_cast<double>(stop - start);
+                    for (std::size_t i = 0; i < layers.size(); ++i) {
+                        velocity.weights[i] *= momentum;
+                        velocity.weights[i] -= step_scale * sum.weights[i];
+                        velocity.biases[i] *= momentum;
+                        velocity.biases[i] -= step_scale * sum.biases[i];
+
+                        layers[i].update_weights(layers[i].get_weights() + velocity.weights[i]);
+                        layers[i].update_biases(layers[i].get_biases() + velocity.biases[i]);
+                    }
                 }
 
                 const bool measure = loss_interval <= 1 || epoch % loss_interval == 0 || epoch == epochs - 1;
