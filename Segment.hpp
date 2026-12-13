@@ -275,6 +275,15 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
 
     for (size_t group = 0; group < groups.size(); group++) {
         Bounds box = groupBoxes[group];
+
+        // A flat bar that joined no digit is not one: the dash written after an
+        // amount on a cheque, an underline, a strikethrough. Left in, it is
+        // classified anyway, and confidently, inserting a digit that was never
+        // written. Only the flat case is dropped; a hairline could still be a 1.
+        if (box.right - box.left + 1 > (box.bottom - box.top + 1) * 3.0) {
+            continue;
+        }
+
         box.right += 1;
         box.bottom += 1;
 

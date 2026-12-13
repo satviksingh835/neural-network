@@ -7,6 +7,9 @@ build/
 *.d
 .DS_Store
 archive/
+cvl-single-digits/
+ORAND-CAR-2014/
+dida/
 imgui.ini
 digits.model.previous
 digits.selftest.model
