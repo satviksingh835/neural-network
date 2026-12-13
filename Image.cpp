@@ -13,9 +13,13 @@ GrayImage load_ink(const std::string& path) {
     int width = 0;
     int height = 0;
     int channels = 0;
-    // 1 asks stb for a single greyscale channel, whatever the file holds, so
-    // colour photographs and the dataset's RGB jpegs arrive the same way.
-    unsigned char* decoded = stbi_load(path.c_str(), &width, &height, &channels, 1);
+    // Grey plus alpha, whatever the file holds, so colour photographs, the
+    // dataset's RGB jpegs and a cut-out PNG all arrive the same way.
+    //
+    // Asking for grey alone drops the alpha, and a transparent pixel is
+    // usually black underneath: a digit cut out of its background then arrives
+    // as a sheet of ink with the digit invisible inside it.
+    unsigned char* decoded = stbi_load(path.c_str(), &width, &height, &channels, 2);
     if (decoded == nullptr) {
         const char* reason = stbi_failure_reason();
         throw std::runtime_error("could not read image " + path + ": " + (reason != nullptr ? reason : "unknown"));
@@ -27,9 +31,13 @@ GrayImage load_ink(const std::string& path) {
 
     GrayImage image(static_cast<unsigned int>(width), static_cast<unsigned int>(height));
     for (size_t i = 0; i < image.pixels.size(); i++) {
+        const double grey = decoded[i * 2] / 255.0;
+        const double alpha = decoded[i * 2 + 1] / 255.0;
+        // Laid over white, so that whatever was transparent reads as paper.
+        const double overWhite = grey * alpha + (1.0 - alpha);
         // Inverted: the dataset is dark ink on white paper, and the network
         // should see ink as signal rather than as the absence of it.
-        image.pixels[i] = 1.0 - decoded[i] / 255.0;
+        image.pixels[i] = 1.0 - overWhite;
     }
     stbi_image_free(decoded);
     return image;
