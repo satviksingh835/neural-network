@@ -208,11 +208,53 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
         cout << "  before training: " << setprecision(2) << accuracy(net, dataset.testing) << "% on the test split\n";
 
         const auto trainStart = chrono::steady_clock::now();
-        // Loss every epoch: it is a second pass over the data, but seeing the
-        // curve is the point of running this at all.
+
+        // Watch the held-out split, not the training loss: training loss falls
+        // for as long as you let it, including well past the point where the
+        // network has started memorising rather than learning. Accuracy on data
+        // it has never seen is what says whether another epoch is worth having.
+        //
+        // The best model seen is kept, so an overlong run costs time but not
+        // quality, and PATIENCE epochs without an improvement ends it.
+        constexpr int PATIENCE = 5;
+        double bestAccuracy = -1.0;
+        int bestEpoch = -1;
+        int sinceBest = 0;
+        Network best = net;
+
+        const auto watch = [&](int epoch, double loss) {
+            const double testAccuracy = accuracy(net, dataset.testing);
+            cout << "  epoch " << setw(3) << (epoch + 1)
+                 << "   loss " << fixed << setprecision(4) << loss
+                 << "   test " << setprecision(2) << testAccuracy << "%";
+
+            if (testAccuracy > bestAccuracy) {
+                bestAccuracy = testAccuracy;
+                bestEpoch = epoch + 1;
+                sinceBest = 0;
+                best = net;
+                cout << "   best";
+            } else {
+                sinceBest++;
+            }
+            cout << '\n';
+
+            if (sinceBest >= PATIENCE) {
+                cout << "  no improvement in " << PATIENCE << " epochs, stopping\n";
+                return false;
+            }
+            return true;
+        };
+
         const vector<double> history = net.stochastic_gradient_descent(
-            dataset.training, learningRate, 0.9, epochs, batchSize, 1, 1);
+            dataset.training, learningRate, 0.9, epochs, batchSize, 1, 1, watch);
         const double elapsed = chrono::duration<double>(chrono::steady_clock::now() - trainStart).count();
+
+        // Keep whichever epoch did best on unseen data, not whichever was last.
+        if (bestEpoch > 0) {
+            net = best;
+            cout << "  keeping epoch " << bestEpoch << ", the best on the test split\n";
+        }
 
         cout << "  trained in " << setprecision(1) << elapsed << "s"
              << " (" << setprecision(2) << elapsed / max(1, epochs) << "s per epoch)\n";

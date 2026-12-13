@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <fstream>
+#include <functional>
 #include <iomanip>
 #include <numeric>
 #include <random>
@@ -248,7 +249,7 @@ class Network {
             return loss_history;
         }
 
-        // Mini-batch stochastic gradient descent.
+        // Mini-batch stochastic gradient descent. See the overload below.
         //
         // gradient_descent sums over every example and then takes a single step,
         // so on a dataset of thousands one epoch buys one update and converging
@@ -256,7 +257,11 @@ class Network {
         // examples, which turns one epoch over 21,555 images into hundreds of
         // updates and gets to the same place in a fraction of the passes. The
         // order is reshuffled each epoch so the batches differ between them.
-        std::vector<double> stochastic_gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs, unsigned int batch_size, unsigned int seed = 0, int loss_interval = 1) {
+        // `watch`, if given, is called at the end of each epoch with the epoch
+        // number and the loss, and returns false to stop early. Knowing when to
+        // stop needs a look at how the network is doing on data it was not
+        // trained on, which only the caller has.
+        std::vector<double> stochastic_gradient_descent(const std::vector<Example>& examples, double learning_rate, double momentum, int epochs, unsigned int batch_size, unsigned int seed = 0, int loss_interval = 1, const std::function<bool(int, double)>& watch = nullptr) {
             if (examples.empty() || batch_size == 0) {
                 return {};
             }
@@ -304,8 +309,13 @@ class Network {
                 }
 
                 const bool measure = loss_interval <= 1 || epoch % loss_interval == 0 || epoch == epochs - 1;
+                double loss = 0.0;
                 if (measure) {
-                    loss_history.push_back(mean_squared_loss(examples));
+                    loss = mean_squared_loss(examples);
+                    loss_history.push_back(loss);
+                }
+                if (watch && !watch(epoch, loss)) {
+                    break;
                 }
             }
             return loss_history;
