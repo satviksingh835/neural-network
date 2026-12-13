@@ -18,3 +18,8 @@
 #define STBI_ONLY_JPEG
 #define STBI_ONLY_PNG
 #include "stb/stb_image.h"
+
+// Writing is only used to build test sheets, and only PNG of the formats on
+// offer: lossless, so a sheet reads back as it was written.
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb/stb_image_write.h"

@@ -13,7 +13,9 @@
 #include "LossPlot.hpp"
 #include "Matrix.hpp"
 #include "Network.hpp"
+#include "Segment.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -41,6 +43,8 @@ int show_dataset(const string& label, uint count);
 int check_dataset(uint perClass);
 int train(uint perClass, int epochs, double learningRate, uint batchSize, bool plot);
 int selftest();
+int make_sheet(const string& path, const string& wanted);
+int read_number(const string& path, bool art);
 Network build_network(uint inputs, uint hidden, uint outputs, mt19937& gen);
 void report_per_label(const Network& net, const vector<Example>& examples);
 
@@ -49,7 +53,9 @@ void report_per_label(const Network& net, const vector<Example>& examples);
 int main(int argc, char** argv) {
     const vector<string> arguments(argv + 1, argv + argc);
     if (arguments.empty()) {
-        cerr << "usage: digits train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
+        cerr << "usage: digits read <image> [--art]\n"
+             << "       digits sheet <out.png> [number]\n"
+             << "       digits train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
              << "       digits show <image>\n"
              << "       digits show <label> <count>\n"
              << "       digits check [per_class]\n"
@@ -69,6 +75,13 @@ int main(int argc, char** argv) {
     }
     if (command == "selftest" && arguments.size() == 1) {
         return selftest();
+    }
+    if (command == "read" && arguments.size() >= 2) {
+        const bool art = find(arguments.begin(), arguments.end(), "--art") != arguments.end();
+        return read_number(arguments[1], art);
+    }
+    if (command == "sheet" && arguments.size() >= 2) {
+        return make_sheet(arguments[1], arguments.size() > 2 ? arguments[2] : string());
     }
     if (command == "train") {
         // --no-plot anywhere in the arguments: train without opening the loss
@@ -230,7 +243,10 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
         //
         // The best model seen is kept, so an overlong run costs time but not
         // quality, and PATIENCE epochs without an improvement ends it.
-        constexpr int PATIENCE = 5;
+        // 8 rather than 5: on a 3,000-image probe the gains arrived every five
+        // or six epochs, slowing but never stopping, and a patience of 5 ended
+        // a run that was still learning.
+        constexpr int PATIENCE = 8;
         double bestAccuracy = -1.0;
         int bestEpoch = -1;
         int sinceBest = 0;
@@ -340,6 +356,146 @@ int selftest() {
         filesystem::remove(path);
 
         cout << "  ok\n";
+        return 0;
+    } catch (const exception& error) {
+        cerr << "error: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+// Builds a page of digits from the dataset, so the whole reading path can be
+// tested before a photograph of real handwriting exists. The digits are laid
+// out with clear gaps between them, which is the case the segmenter handles;
+// a photograph of touching handwriting is a harder case and a known limit.
+int make_sheet(const string& path, const string& wanted) {
+    try {
+        mt19937 gen(random_device{}());
+
+        string number = wanted;
+        if (number.empty()) {
+            uniform_int_distribution<int> length(4, 6);
+            uniform_int_distribution<int> digit(0, 9);
+            const int count = length(gen);
+            for (int i = 0; i < count; i++) number += static_cast<char>('0' + digit(gen));
+        }
+        for (char c : number) {
+            if (c < '0' || c > '9') {
+                cerr << "error: '" << number << "' is not a number\n";
+                return 1;
+            }
+        }
+
+        // Generous margins and spacing: the point is a clean sheet, not a hard
+        // one. Scale is per digit so they are not all the same size, which a
+        // real hand would not be either.
+        constexpr uint CELL = 160;
+        constexpr uint GAP = 40;
+        constexpr uint MARGIN = 60;
+        const uint width = MARGIN * 2 + static_cast<uint>(number.size()) * CELL + (static_cast<uint>(number.size()) - 1) * GAP;
+        const uint height = MARGIN * 2 + CELL;
+        GrayImage sheet(width, height);
+
+        uniform_real_distribution<double> scale(0.72, 1.0);
+        uniform_int_distribution<int> jitter(-18, 18);
+
+        for (size_t i = 0; i < number.size(); i++) {
+            const string directory = DATASET_ROOT + "/" + string(1, number[i]);
+            const vector<string> paths = list_images(directory, 0);
+            if (paths.empty()) {
+                cerr << "error: no images under " << directory << '\n';
+                return 1;
+            }
+            uniform_int_distribution<size_t> pick(0, paths.size() - 1);
+            const GrayImage source = load_ink(paths[pick(gen)]);
+
+            // Through the same crop and speck removal the training images get,
+            // so a dataset border bar does not end up drawn onto the sheet.
+            const GrayImage cleaned = remove_specks(crop(source, trim_border_artifacts(source)));
+            const Bounds box = find_ink_bounds(cleaned);
+            if (box.empty()) continue;
+            const GrayImage tight = crop(cleaned, box);
+
+            const double factor = CELL * scale(gen) / max(tight.width, tight.height);
+            const GrayImage drawn = scale_to(tight,
+                                             max(1u, static_cast<uint>(tight.width * factor)),
+                                             max(1u, static_cast<uint>(tight.height * factor)));
+
+            const int left = static_cast<int>(MARGIN + i * (CELL + GAP) + (CELL - drawn.width) / 2) + jitter(gen);
+            const int top = static_cast<int>(MARGIN + (CELL - drawn.height) / 2) + jitter(gen);
+            for (uint row = 0; row < drawn.height; row++) {
+                for (uint col = 0; col < drawn.width; col++) {
+                    const int pageRow = top + static_cast<int>(row);
+                    const int pageCol = left + static_cast<int>(col);
+                    if (pageRow < 0 || pageCol < 0 || pageRow >= static_cast<int>(height) || pageCol >= static_cast<int>(width)) continue;
+                    double& target = sheet.at(static_cast<uint>(pageRow), static_cast<uint>(pageCol));
+                    target = max(target, drawn.at(row, col));
+                }
+            }
+        }
+
+        save_ink_png(sheet, path);
+        cout << "wrote " << path << " (" << width << "x" << height << ") showing " << number << '\n';
+        return 0;
+    } catch (const exception& error) {
+        cerr << "error: " << error.what() << '\n';
+        return 1;
+    }
+}
+
+// The demo: find the digits on a page, read each one, print the number.
+int read_number(const string& path, bool art) {
+    try {
+        if (!filesystem::exists(MODEL_PATH)) {
+            cerr << "error: no model at " << MODEL_PATH << "; run `digits train` first\n";
+            return 1;
+        }
+        const Network net = Network::load(MODEL_PATH);
+        const GrayImage page = load_ink(path);
+        const vector<Segment> segments = segment_digits(page);
+
+        if (segments.empty()) {
+            cerr << "found no digits in " << path << '\n';
+            return 1;
+        }
+
+        string number;
+        vector<double> confidences;
+        for (const Segment& segment : segments) {
+            const ForwardResult results = net.forward(to_column(segment.digit));
+            double confidence = 0.0;
+            const uint predicted = best_label(results.activation_results.back(), confidence);
+            number += static_cast<char>('0' + predicted);
+            confidences.push_back(confidence);
+        }
+
+        cout << '\n' << number << "\n\n";
+
+        cout << "  " << left << setw(8) << "digit" << setw(16) << "position"
+             << setw(14) << "size" << "confidence\n";
+        for (size_t i = 0; i < segments.size(); i++) {
+            const Bounds& box = segments[i].bounds;
+            cout << "  " << setw(8) << number[i]
+                 << setw(16) << ("x=" + to_string(box.left) + ",y=" + to_string(box.top))
+                 << setw(14) << (to_string(box.width()) + "x" + to_string(box.height()))
+                 << fixed << setprecision(2) << confidences[i] << '\n';
+        }
+
+        // A low confidence is the signal worth acting on: it says the network
+        // was unsure, which usually means the segment it was given was not a
+        // clean digit.
+        const double weakest = *min_element(confidences.begin(), confidences.end());
+        if (weakest < 0.5) {
+            cout << "\n  the weakest reading is " << setprecision(2) << weakest
+                 << "; run again with --art to see what the network was given\n";
+        }
+
+        if (art) {
+            for (size_t i = 0; i < segments.size(); i++) {
+                cout << "\n  read as " << number[i] << ", confidence "
+                     << fixed << setprecision(2) << confidences[i] << '\n';
+                cout << to_ascii(segments[i].digit);
+            }
+        }
         return 0;
     } catch (const exception& error) {
         cerr << "error: " << error.what() << '\n';

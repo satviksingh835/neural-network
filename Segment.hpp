@@ -1,0 +1,256 @@
+#pragma once
+
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+#include "Image.hpp"
+
+// Finding the individual digits written on a page.
+//
+// The input is a whole sheet: several digits side by side, possibly
+// photographed, so unevenly lit and noisy. The output is one normalised 28x28
+// field per digit, in the order they are written.
+
+struct Segment {
+    Bounds bounds;       // where it sat on the page
+    GrayImage digit;     // DIGIT_SIZE square, ready for the network
+    unsigned int area = 0;  // inked pixels, before normalising
+};
+
+// A pixel is ink if it is this much above the average of its neighbourhood.
+inline constexpr double ADAPTIVE_OFFSET = 0.12;
+
+// The neighbourhood is this fraction of the shorter side of the page. It has to
+// be wide enough to span a stroke and its surrounding paper, or the middle of a
+// thick stroke reads as "average" and hollows out.
+inline constexpr double ADAPTIVE_WINDOW_FRACTION = 0.08;
+
+// Blobs smaller than this share of the largest are taken to be noise.
+inline constexpr double SEGMENT_NOISE_FRACTION = 0.08;
+
+// Two blobs are taken to be strokes of the same digit when they share this much
+// of the narrower one's width.
+//
+// A digit is not always one connected run of ink: the bar of a 7, the lid of a
+// 5, the serif on a 1 are often separate strokes, and each would otherwise be
+// read as a digit of its own. Digits written side by side rarely sit on top of
+// each other to this degree, so the column they occupy is what tells them
+// apart. Slanted handwriting is where this gives way: two digits leaning into
+// each other's column merge into one.
+inline constexpr double SEGMENT_MERGE_OVERLAP = 0.5;
+
+// A blob this much smaller than another, and lying within SEGMENT_MERGE_GAP of
+// it, is taken to be a stroke of it rather than a digit of its own.
+//
+// The column rule above catches a stroke sitting above or below its digit, but
+// not one reaching out sideways: the lid of a 5 drawn as a separate bar starts
+// at the stem and runs right, overlapping the stem's column barely at all. It
+// is far too small to be a digit, though, and far too close to be a different
+// one.
+inline constexpr double SEGMENT_STROKE_AREA = 0.25;
+inline constexpr double SEGMENT_MERGE_GAP = 0.3;
+
+// Thresholds each pixel against the mean of the window around it, rather than
+// against one value for the whole image.
+//
+// A photograph of a page is rarely lit evenly: one corner falls into shadow,
+// and a single global threshold either loses the digits there or turns the
+// bright side into solid ink. Comparing each pixel with its own neighbourhood
+// tracks the lighting instead of fighting it.
+//
+// The window means are taken from a summed-area table, so the cost does not
+// grow with the window size; a wide window over a phone photograph would
+// otherwise be the slowest thing here by a long way.
+inline GrayImage adaptive_threshold(const GrayImage& page,
+                                    double offset = ADAPTIVE_OFFSET,
+                                    double windowFraction = ADAPTIVE_WINDOW_FRACTION) {
+    if (page.empty()) {
+        return GrayImage();
+    }
+
+    const unsigned int shorter = std::min(page.width, page.height);
+    unsigned int radius = static_cast<unsigned int>(shorter * windowFraction / 2.0);
+    radius = std::max(2u, radius);
+
+    // One row and column of zeros on the top and left, so the area of any
+    // rectangle is four lookups without bounds checks on the edges.
+    const size_t stride = page.width + 1;
+    std::vector<double> sums(stride * (page.height + 1), 0.0);
+    for (unsigned int row = 0; row < page.height; row++) {
+        double rowTotal = 0.0;
+        for (unsigned int col = 0; col < page.width; col++) {
+            rowTotal += page.at(row, col);
+            sums[(row + 1) * stride + col + 1] = sums[row * stride + col + 1] + rowTotal;
+        }
+    }
+
+    GrayImage mask(page.width, page.height);
+    for (unsigned int row = 0; row < page.height; row++) {
+        const unsigned int top = row > radius ? row - radius : 0;
+        const unsigned int bottom = std::min(page.height - 1, row + radius);
+        for (unsigned int col = 0; col < page.width; col++) {
+            const unsigned int left = col > radius ? col - radius : 0;
+            const unsigned int right = std::min(page.width - 1, col + radius);
+
+            const double total = sums[(bottom + 1) * stride + right + 1]
+                               - sums[top * stride + right + 1]
+                               - sums[(bottom + 1) * stride + left]
+                               + sums[top * stride + left];
+            const double count = static_cast<double>(bottom - top + 1) * (right - left + 1);
+            const double mean = count > 0.0 ? total / count : 0.0;
+
+            mask.at(row, col) = page.at(row, col) > mean + offset ? page.at(row, col) : 0.0;
+        }
+    }
+    return mask;
+}
+
+// Splits a page into its digits, left to right.
+//
+// Each digit is cut out on its own blob rather than on its bounding box: boxes
+// overlap when handwriting slants, and cutting on the box would paste a slice
+// of the neighbouring digit into this one.
+//
+// Touching digits are a known limit. Two digits joined by a stroke are one
+// blob, and come back as a single wrong answer rather than two right ones.
+inline std::vector<Segment> segment_digits(const GrayImage& page,
+                                           double noiseFraction = SEGMENT_NOISE_FRACTION) {
+    std::vector<Segment> segments;
+    if (page.empty()) {
+        return segments;
+    }
+
+    const GrayImage mask = adaptive_threshold(page);
+    unsigned int count = 0;
+    const std::vector<unsigned int> labels = label_blobs(mask, count);
+    if (count == 0) {
+        return segments;
+    }
+
+    std::vector<unsigned int> areas(count + 1, 0);
+    std::vector<Bounds> boxes(count + 1);
+    std::vector<bool> started(count + 1, false);
+    for (unsigned int row = 0; row < page.height; row++) {
+        for (unsigned int col = 0; col < page.width; col++) {
+            const unsigned int label = labels[static_cast<size_t>(row) * page.width + col];
+            if (label == 0) continue;
+            areas[label]++;
+            Bounds& box = boxes[label];
+            if (!started[label]) {
+                box.left = box.right = col;
+                box.top = box.bottom = row;
+                started[label] = true;
+            }
+            box.left = std::min(box.left, col);
+            box.right = std::max(box.right, col);
+            box.top = std::min(box.top, row);
+            box.bottom = std::max(box.bottom, row);
+        }
+    }
+
+    const unsigned int largest = *std::max_element(areas.begin(), areas.end());
+    const unsigned int floor = static_cast<unsigned int>(largest * noiseFraction);
+
+    std::vector<unsigned int> kept;
+    for (unsigned int label = 1; label <= count; label++) {
+        if (started[label] && areas[label] >= floor) kept.push_back(label);
+    }
+    if (kept.empty()) {
+        return segments;
+    }
+
+    // Gather the blobs that share a column into one digit each. Repeated until
+    // nothing moves, because merging two blobs widens the group and can bring a
+    // third into reach that did not overlap either on its own.
+    std::vector<std::vector<unsigned int>> groups;
+    std::vector<Bounds> groupBoxes;
+    std::vector<unsigned int> groupAreas;
+    for (unsigned int label : kept) {
+        groups.push_back({label});
+        groupBoxes.push_back(boxes[label]);
+        groupAreas.push_back(areas[label]);
+    }
+
+    // The gap between two boxes along one axis, zero where they overlap.
+    const auto gapBetween = [](unsigned int lowStart, unsigned int lowEnd,
+                               unsigned int highStart, unsigned int highEnd) -> unsigned int {
+        if (highStart > lowEnd) return highStart - lowEnd;
+        if (lowStart > highEnd) return lowStart - highEnd;
+        return 0;
+    };
+
+    bool merged = true;
+    while (merged) {
+        merged = false;
+        for (size_t a = 0; a < groups.size() && !merged; a++) {
+            for (size_t b = a + 1; b < groups.size() && !merged; b++) {
+                const Bounds& first = groupBoxes[a];
+                const Bounds& second = groupBoxes[b];
+
+                const unsigned int left = std::max(first.left, second.left);
+                const unsigned int right = std::min(first.right, second.right);
+                const unsigned int overlap = right >= left ? right - left + 1 : 0;
+                const unsigned int narrower = std::min(first.right - first.left + 1,
+                                                       second.right - second.left + 1);
+                const bool sharesColumn = overlap >= narrower * SEGMENT_MERGE_OVERLAP;
+
+                // Or: one is a small stroke lying right beside the other.
+                const unsigned int smaller = std::min(groupAreas[a], groupAreas[b]);
+                const unsigned int bigger = std::max(groupAreas[a], groupAreas[b]);
+                const Bounds& large = groupAreas[a] >= groupAreas[b] ? first : second;
+                const unsigned int reach = static_cast<unsigned int>(
+                    std::max(large.right - large.left + 1, large.bottom - large.top + 1) * SEGMENT_MERGE_GAP);
+                const bool isStroke = smaller < bigger * SEGMENT_STROKE_AREA
+                    && gapBetween(first.left, first.right, second.left, second.right) <= reach
+                    && gapBetween(first.top, first.bottom, second.top, second.bottom) <= reach;
+
+                if (!sharesColumn && !isStroke) continue;
+
+                groupAreas[a] += groupAreas[b];
+                groups[a].insert(groups[a].end(), groups[b].begin(), groups[b].end());
+                groupBoxes[a].left = std::min(first.left, second.left);
+                groupBoxes[a].right = std::max(first.right, second.right);
+                groupBoxes[a].top = std::min(first.top, second.top);
+                groupBoxes[a].bottom = std::max(first.bottom, second.bottom);
+                groups.erase(groups.begin() + static_cast<long>(b));
+                groupBoxes.erase(groupBoxes.begin() + static_cast<long>(b));
+                groupAreas.erase(groupAreas.begin() + static_cast<long>(b));
+                merged = true;
+            }
+        }
+    }
+
+    for (size_t group = 0; group < groups.size(); group++) {
+        Bounds box = groupBoxes[group];
+        box.right += 1;
+        box.bottom += 1;
+
+        unsigned int area = 0;
+        for (unsigned int label : groups[group]) area += areas[label];
+
+        // Copy out only the pixels belonging to this digit's own strokes, not
+        // everything inside its box: boxes overlap when handwriting slants, and
+        // copying the box would paste in a slice of the neighbouring digit.
+        GrayImage digit(box.width(), box.height());
+        for (unsigned int row = 0; row < digit.height; row++) {
+            for (unsigned int col = 0; col < digit.width; col++) {
+                const unsigned int pageRow = box.top + row;
+                const unsigned int pageCol = box.left + col;
+                const unsigned int label = labels[static_cast<size_t>(pageRow) * page.width + pageCol];
+                if (label != 0 && std::find(groups[group].begin(), groups[group].end(), label) != groups[group].end()) {
+                    digit.at(row, col) = page.at(pageRow, pageCol);
+                }
+            }
+        }
+
+        segments.push_back({box, normalize_digit(digit), area});
+    }
+
+    // Reading order. Sorting on the left edge is enough for digits written in a
+    // line; it would need a line-grouping pass before it to handle several rows.
+    std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) {
+        return a.bounds.left < b.bounds.left;
+    });
+    return segments;
+}

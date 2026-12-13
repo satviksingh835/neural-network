@@ -9,6 +9,7 @@ left out.
 | Dear ImGui | https://github.com/ocornut/imgui | v1.92.6 WIP | `f81df82ba56d69b58adf881525f1f0ca980c3677` |
 | ImPlot | https://github.com/epezent/implot | v1.2 WIP | `72de27832d1e6299bcc930ce01073d899d420392` |
 | stb_image | https://github.com/nothings/stb | v2.34 | `1da9ade1e66195252114f5da497f244704a6c58d` |
+| stb_image_write | https://github.com/nothings/stb | v1.19 | `6b5799bae8a1fe3792691ef4b72ae26434c3e799` |
 
 imgui and implot keep their own licence files, `imgui/LICENSE.txt` and
 `implot/LICENSE`, both MIT. stb_image carries its licence in the footer of the
@@ -29,4 +30,4 @@ files over, then record the new commit in the table above:
              backends/imgui_impl_glfw.*  backends/imgui_impl_opengl3*.h
              backends/imgui_impl_opengl3.cpp
     implot/  implot.cpp implot_items.cpp implot.h implot_internal.h LICENSE
-    stb/     stb_image.h
+    stb/     stb_image.h stb_image_write.h

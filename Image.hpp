@@ -62,6 +62,11 @@ struct Bounds {
 // enormous, is not pulled into every translation unit that handles an image.
 GrayImage load_ink(const std::string& path);
 
+// Writes the image back out as a PNG, converting ink intensity to dark pixels
+// on white paper so the file looks like what it came from. Used to build test
+// sheets; the network never reads one back through this.
+void save_ink_png(const GrayImage& image, const std::string& path);
+
 // Peels off edge rows and columns that are almost entirely ink, which is what a
 // scanning bar looks like and what a digit does not: a stroke reaching the edge
 // of the frame touches part of it, not nearly all of it. Works inwards from all

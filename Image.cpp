@@ -4,8 +4,10 @@
 #include "Image.hpp"
 
 #include <stdexcept>
+#include <vector>
 
 #include "stb/stb_image.h"
+#include "stb/stb_image_write.h"
 
 GrayImage load_ink(const std::string& path) {
     int width = 0;
@@ -31,4 +33,24 @@ GrayImage load_ink(const std::string& path) {
     }
     stbi_image_free(decoded);
     return image;
+}
+
+void save_ink_png(const GrayImage& image, const std::string& path) {
+    if (image.empty()) {
+        throw std::runtime_error("cannot write an empty image to " + path);
+    }
+
+    std::vector<unsigned char> bytes(image.pixels.size());
+    for (size_t i = 0; i < bytes.size(); i++) {
+        // Back to dark ink on white paper, the way load_ink found it.
+        const double value = 1.0 - image.pixels[i];
+        const double clamped = value < 0.0 ? 0.0 : (value > 1.0 ? 1.0 : value);
+        bytes[i] = static_cast<unsigned char>(clamped * 255.0 + 0.5);
+    }
+
+    const int written = stbi_write_png(path.c_str(), static_cast<int>(image.width), static_cast<int>(image.height),
+                                       1, bytes.data(), static_cast<int>(image.width));
+    if (written == 0) {
+        throw std::runtime_error("could not write " + path);
+    }
 }
