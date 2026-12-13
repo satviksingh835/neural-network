@@ -1,4 +1,9 @@
 /main
-*.exe*.o
-*.d
+*.exe
+build/
 *.o
+*.d
+.DS_Store
+digits
+archive/
+imgui.ini
