@@ -3,9 +3,12 @@
 #include <vector>
 #include <algorithm>
 #include <cstddef>
+#include <fstream>
+#include <iomanip>
 #include <numeric>
 #include <random>
 #include <stdexcept>
+#include <string>
 #include "Matrix.hpp"
 #include "Layer.hpp"
 
@@ -28,6 +31,83 @@ class Network {
     
     public:
         void add_layer(Layer layer) { layers.push_back(std::move(layer)); }
+
+        const std::vector<Layer>& get_layers() const { return layers; }
+
+        // Plain text, one layer at a time: its shape, which activation it uses,
+        // then the weights row by row and the biases. Text rather than raw
+        // bytes so a saved model can be read, diffed and committed; seventeen
+        // significant digits is what a double needs to survive the round trip
+        // exactly.
+        void save(const std::string& path) const {
+            std::ofstream file(path);
+            if (!file) {
+                throw std::runtime_error("could not write the model to " + path);
+            }
+            file << std::setprecision(17);
+            file << "network 1\n";
+            file << "layers " << layers.size() << '\n';
+            for (const Layer& layer : layers) {
+                const Matrix& W = layer.get_weights();
+                const Matrix& b = layer.get_biases();
+                file << "layer " << W.get_rows() << ' ' << W.get_cols() << ' '
+                     << static_cast<int>(layer.get_activation()) << '\n';
+                for (uint i = 0; i < W.get_rows(); ++i) {
+                    for (uint j = 0; j < W.get_cols(); ++j) {
+                        file << W[i][j] << (j + 1 == W.get_cols() ? '\n' : ' ');
+                    }
+                }
+                for (uint i = 0; i < b.get_rows(); ++i) {
+                    file << b[i][0] << (i + 1 == b.get_rows() ? '\n' : ' ');
+                }
+            }
+            if (!file) {
+                throw std::runtime_error("the model was not written completely to " + path);
+            }
+        }
+
+        static Network load(const std::string& path) {
+            std::ifstream file(path);
+            if (!file) {
+                throw std::runtime_error("could not read a model from " + path);
+            }
+
+            std::string word;
+            int version = 0;
+            if (!(file >> word >> version) || word != "network" || version != 1) {
+                throw std::runtime_error(path + " is not a model file this build understands");
+            }
+
+            std::size_t layerCount = 0;
+            if (!(file >> word >> layerCount) || word != "layers") {
+                throw std::runtime_error(path + " does not say how many layers it has");
+            }
+
+            Network net;
+            for (std::size_t layer = 0; layer < layerCount; ++layer) {
+                uint rows = 0, cols = 0;
+                int kind = 0;
+                if (!(file >> word >> rows >> cols >> kind) || word != "layer") {
+                    throw std::runtime_error(path + " is missing the header for layer " + std::to_string(layer));
+                }
+
+                Matrix W(rows, cols), b(rows, 1);
+                for (uint i = 0; i < rows; ++i) {
+                    for (uint j = 0; j < cols; ++j) {
+                        if (!(file >> W[i][j])) {
+                            throw std::runtime_error(path + " ran out of weights in layer " + std::to_string(layer));
+                        }
+                    }
+                }
+                for (uint i = 0; i < rows; ++i) {
+                    if (!(file >> b[i][0])) {
+                        throw std::runtime_error(path + " ran out of biases in layer " + std::to_string(layer));
+                    }
+                }
+                net.add_layer(Layer(W, b, static_cast<Activation>(kind)));
+            }
+            return net;
+        }
 
         ForwardResult forward(const Matrix& x) const {
             Matrix a = x;

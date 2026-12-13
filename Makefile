@@ -43,9 +43,14 @@ BENCH_SRCS := bench.cpp
 BENCH_OBJS := $(addprefix $(BUILD)/,$(BENCH_SRCS:.cpp=.o))
 DEPS       += $(BENCH_OBJS:.o=.d)
 
-# digits reads images, so it needs stb, but no graphics yet.
+# digits reads images and draws the same loss plot main does, so it needs stb
+# as well as imgui and implot. Their objects are shared with $(TARGET) through
+# build/, so building both costs no extra compilation.
 DIGITS      := digits
-DIGITS_SRCS := digits.cpp Image.cpp stb_image_impl.cpp
+DIGITS_SRCS := digits.cpp Image.cpp stb_image_impl.cpp LossPlot.cpp LossPlotUI.cpp \
+               $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp \
+               $(IMGUI)/backends/imgui_impl_glfw.cpp $(IMGUI)/backends/imgui_impl_opengl3.cpp \
+               $(IMPLOT)/implot.cpp $(IMPLOT)/implot_items.cpp
 DIGITS_OBJS := $(addprefix $(BUILD)/,$(DIGITS_SRCS:.cpp=.o))
 DEPS        += $(DIGITS_OBJS:.o=.d)
 
@@ -60,7 +65,7 @@ $(BENCH): $(BENCH_OBJS)
 	$(CXX) $(CXXFLAGS) -o $@ $^
 
 $(DIGITS): $(DIGITS_OBJS)
-	$(CXX) $(CXXFLAGS) -o $@ $^
+	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDLIBS)
 
 $(BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
