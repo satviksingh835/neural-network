@@ -167,6 +167,14 @@ inline GrayImage adaptive_threshold(const GrayImage& page,
     return mask;
 }
 
+// Erasing printed rules was tried here and removed. A run was taken to be a
+// rule when it was long and thin, which fails twice over: the rules on a
+// photographed page slope with the perspective, so no row holds a long run of
+// one, and on a cropped digit a few dozen pixels wide "long and thin" is a
+// description of the digit's own strokes, which it duly erased. Ruled paper
+// needs the page deskewed before its lines can be found, which is a larger
+// piece of work than this file should grow.
+
 // Splits a page into its digits, left to right.
 //
 // Each digit is cut out on its own blob rather than on its bounding box: boxes
@@ -245,6 +253,101 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
             if (!spansTheFrame(boxes[label])) onThePage.push_back(label);
         }
         if (onThePage.size() >= 3) substantial = onThePage;
+    }
+
+    // Keep only the richest line of writing.
+    //
+    // Size cannot be trusted to find the digits. A photograph of a notebook
+    // offers the rings of its spiral binding, which are larger than the digits,
+    // all much of a size, and numerous: any rule asking which blobs look alike
+    // picks the binding. What separates them is arrangement. A number is
+    // written along a line, so its digits share a band of rows, while the
+    // binding runs down the margin and its rings share nothing but a column.
+    //
+    // This also settles what to do with a page carrying several lines: read the
+    // one with the most on it, rather than gathering digits from all of them
+    // into a number nobody wrote.
+    // Only where the image is wide enough to hold a line of digits in the
+    // first place. An image a couple of blob-widths across is a crop of one
+    // glyph, and its strokes may well not overlap each other vertically; asking
+    // which line they belong to and keeping one answer keeps half a digit.
+    std::vector<unsigned int> widths;
+    for (unsigned int label : substantial) {
+        widths.push_back(boxes[label].right - boxes[label].left + 1);
+    }
+    std::sort(widths.begin(), widths.end());
+    const unsigned int typicalWidth = widths.empty() ? 1 : std::max(1u, widths[widths.size() / 2]);
+    const bool holdsALine = page.width >= typicalWidth * 3;
+
+    if (holdsALine && substantial.size() >= 3) {
+        std::vector<std::vector<unsigned int>> lines;
+        std::vector<Bounds> lineBoxes;
+        std::vector<unsigned int> byTop = substantial;
+        std::sort(byTop.begin(), byTop.end(), [&](unsigned int a, unsigned int b) {
+            return boxes[a].top < boxes[b].top;
+        });
+
+        for (unsigned int label : byTop) {
+            const Bounds& box = boxes[label];
+            const unsigned int height = box.bottom - box.top + 1;
+            bool placed = false;
+            for (size_t line = 0; line < lines.size() && !placed; line++) {
+                const Bounds& extent = lineBoxes[line];
+                const unsigned int top = std::max(extent.top, box.top);
+                const unsigned int bottom = std::min(extent.bottom, box.bottom);
+                if (bottom < top) continue;
+                const unsigned int shared = bottom - top + 1;
+                const unsigned int shorter = std::min(height, extent.bottom - extent.top + 1);
+                if (shared * 2 < shorter) continue;  // less than half: a different line
+
+                lines[line].push_back(label);
+                lineBoxes[line].top = std::min(extent.top, box.top);
+                lineBoxes[line].bottom = std::max(extent.bottom, box.bottom);
+                lineBoxes[line].left = std::min(extent.left, box.left);
+                lineBoxes[line].right = std::max(extent.right, box.right);
+                placed = true;
+            }
+            if (!placed) {
+                lines.push_back({label});
+                lineBoxes.push_back(box);
+            }
+        }
+
+        // Richest by how many blobs on it are of a height with each other,
+        // not by how many there are. Scenery can out-number a number: the
+        // patterned screen behind the test photograph breaks into more pieces
+        // along its top edge than the page has digits. What it cannot do is
+        // match their uniformity, because those pieces are 48 to 340 pixels
+        // tall while handwritten digits on one line are all much of a height.
+        const auto uniformity = [&](const std::vector<unsigned int>& line) {
+            std::vector<unsigned int> heights;
+            for (unsigned int label : line) {
+                heights.push_back(boxes[label].bottom - boxes[label].top + 1);
+            }
+            std::sort(heights.begin(), heights.end());
+            const double middle = heights[heights.size() / 2];
+            size_t alike = 0;
+            for (unsigned int height : heights) {
+                if (height >= middle * 0.6 && height <= middle * 1.7) alike++;
+            }
+            return alike;
+        };
+
+        size_t richest = 0;
+        size_t bestScore = 0;
+        for (size_t line = 0; line < lines.size(); line++) {
+            const size_t score = uniformity(lines[line]);
+            if (score > bestScore) {
+                bestScore = score;
+                richest = line;
+            }
+        }
+        // Three, not two: a cropped single digit whose strokes do not overlap
+        // vertically reads as two lines, and keeping one of them keeps half a
+        // digit. Three blobs in a row is a number; two is a coincidence.
+        if (!lines.empty() && lines[richest].size() >= 3) {
+            substantial = lines[richest];
+        }
     }
 
     unsigned int ceiling = biggest;
