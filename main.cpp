@@ -2,6 +2,7 @@
 #include "Activation.hpp"
 #include "Layer.hpp"
 #include "Network.hpp"
+#include "LossPlot.hpp"
 #include <iostream>
 #include <random>
 #include <cmath>
@@ -57,12 +58,17 @@ int main() {
     constexpr int epochs = 5000;
     cout << "Initial mean squared loss " << mean_loss(neuralNetwork, examples) << '\n';
 
-    neuralNetwork.gradient_descent(examples, learning_rate, momentum, epochs);
+    const vector<double> loss_history = neuralNetwork.gradient_descent(examples, learning_rate, momentum, epochs);
 
     for (const Example& e : examples) {
         cout << e.x[0][0] << ", " << e.x[1][0] << " -> " << predict(neuralNetwork, e.x) << '\n';
     }
     cout << "Final mean squared loss " << mean_loss(neuralNetwork, examples) << '\n';
+
+    if (!showLossPlotWindow(loss_history)) {
+        cerr << "Could not open the training loss plot window.\n";
+        return 1;
+    }
 }
 
 double predict(const Network& net, const Matrix& x) {
