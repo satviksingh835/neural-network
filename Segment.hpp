@@ -326,17 +326,22 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
             }
             std::sort(heights.begin(), heights.end());
             const double middle = heights[heights.size() / 2];
-            size_t alike = 0;
-            for (unsigned int height : heights) {
-                if (height >= middle * 0.6 && height <= middle * 1.7) alike++;
+            // Weighed by ink, not counted. The ticks printed down the foot of a
+            // notebook page are small, many and all alike, so counting hands
+            // them the page over the four digits written at the top; they carry
+            // almost no ink between them, which is what tells them apart.
+            unsigned long alike = 0;
+            for (unsigned int label : line) {
+                const unsigned int height = boxes[label].bottom - boxes[label].top + 1;
+                if (height >= middle * 0.6 && height <= middle * 1.7) alike += areas[label];
             }
             return alike;
         };
 
         size_t richest = 0;
-        size_t bestScore = 0;
+        unsigned long bestScore = 0;
         for (size_t line = 0; line < lines.size(); line++) {
-            const size_t score = uniformity(lines[line]);
+            const unsigned long score = uniformity(lines[line]);
             if (score > bestScore) {
                 bestScore = score;
                 richest = line;
