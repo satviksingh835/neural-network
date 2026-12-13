@@ -6,10 +6,16 @@ build/
 *.o
 *.d
 .DS_Store
-archive/
-cvl-single-digits/
-ORAND-CAR-2014/
-dida/
 imgui.ini
 digits.model.previous
 digits.selftest.model
+
+# datasets: hundreds of megabytes, fetched separately
+archive/
+archive */
+cvl-single-digits/
+cvl-strings-train/
+cvl-strings-eval/
+ORAND-CAR-2014/
+10000/
+dida/

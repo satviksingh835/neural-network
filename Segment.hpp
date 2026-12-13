@@ -19,7 +19,7 @@ struct Segment {
 };
 
 // A pixel is ink if it is this much above the average of its neighbourhood.
-inline constexpr double ADAPTIVE_OFFSET = 0.12;
+inline constexpr double ADAPTIVE_OFFSET = 0.02;
 
 // The neighbourhood is this fraction of the shorter side of the page. It has to
 // be wide enough to span a stroke and its surrounding paper, or the middle of a
