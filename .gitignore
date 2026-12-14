@@ -1,6 +1,7 @@
 /main
 /bench
 /digits
+bin/
 *.exe
 build/
 *.o

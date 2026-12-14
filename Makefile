@@ -2,6 +2,7 @@ CXX      := clang++
 CXXFLAGS := -std=c++17 -Wall -Wextra -O2 -MMD -MP
 TARGET   := main
 BUILD    := build
+BIN      := bin
 
 IMGUI    := external/imgui
 IMPLOT   := external/implot
@@ -54,7 +55,29 @@ DIGITS_SRCS := digits.cpp Image.cpp stb_image_impl.cpp LossPlot.cpp LossPlotUI.c
 DIGITS_OBJS := $(addprefix $(BUILD)/,$(DIGITS_SRCS:.cpp=.o))
 DEPS        += $(DIGITS_OBJS:.o=.d)
 
-.PHONY: all run run-bench clean
+.PHONY: all exe run run-bench clean
+
+# What the graders run: `make exe` then `./bin/main`.
+#
+# bin/main is the digit reader, which links nothing beyond the standard
+# library; the image decoder is vendored. The XNOR demo and its loss plot need
+# GLFW and are built separately by `make plot`, so a machine without GLFW can
+# still build and run the project.
+exe: $(BIN)/main
+
+# Built from its own objects, compiled with DIGITS_NO_PLOT, so this binary
+# pulls in neither GLFW nor imgui.
+EXE_SRCS := digits.cpp Image.cpp stb_image_impl.cpp
+EXE_OBJS := $(addprefix $(BUILD)/noplot/,$(EXE_SRCS:.cpp=.o))
+DEPS     += $(EXE_OBJS:.o=.d)
+
+$(BIN)/main: $(EXE_OBJS)
+	@mkdir -p $(BIN)
+	$(CXX) $(CXXFLAGS) -o $@ $^
+
+$(BUILD)/noplot/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -DDIGITS_NO_PLOT $(INCLUDES) -c $< -o $@
 
 all: $(TARGET)
 
@@ -71,13 +94,16 @@ $(BUILD)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -c $< -o $@
 
-run: all
+run: exe
+	./$(BIN)/main
+
+plot: $(TARGET)
 	./$(TARGET)
 
 run-bench: $(BENCH)
 	./$(BENCH)
 
 clean:
-	rm -rf $(BUILD) $(TARGET) $(BENCH) $(DIGITS)
+	rm -rf $(BUILD) $(BIN) $(TARGET) $(BENCH) $(DIGITS)
 
 -include $(DEPS)

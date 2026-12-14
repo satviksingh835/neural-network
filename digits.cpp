@@ -10,7 +10,12 @@
 #include "Dataset.hpp"
 #include "Image.hpp"
 #include "Layer.hpp"
+// The loss plot is optional. bin/main is built without it so that reading a
+// number needs no graphics stack at all: nothing to install, and nothing for
+// valgrind to walk through inside a GPU driver.
+#ifndef DIGITS_NO_PLOT
 #include "LossPlot.hpp"
+#endif
 #include "Matrix.hpp"
 #include "Network.hpp"
 #include "Segment.hpp"
@@ -35,7 +40,7 @@ const string MODEL_PATH = "digits.model";
 
 // Hidden units. Wide enough to hold a stroke vocabulary for ten digits,
 // narrow enough that an epoch over the whole dataset stays in seconds.
-constexpr uint HIDDEN = 128;
+constexpr uint HIDDEN = 256;
 
 // Below this, the output the network settled on was barely ahead of the others.
 // A sigmoid output near 0.5 means it is unconvinced, and that usually means the
@@ -332,10 +337,14 @@ int train(uint perClass, int epochs, double learningRate, uint batchSize, bool p
         net.save(MODEL_PATH);
         cout << "  model written to " << MODEL_PATH << '\n';
 
+#ifndef DIGITS_NO_PLOT
         if (plot && !history.empty() && !showLossPlotWindow(history)) {
             cerr << "could not open the training loss plot window\n";
             return 1;
         }
+#else
+        (void)plot;
+#endif
         return 0;
     } catch (const exception& error) {
         cerr << "error: " << error.what() << '\n';
