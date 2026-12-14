@@ -191,8 +191,36 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     }
 
     const GrayImage mask = adaptive_threshold(page);
+    // Blobs are found on a slightly thickened copy, while the pixels that make
+    // up each digit are still read from the page itself.
+    //
+    // Pencil on textured paper does not threshold into whole strokes: it comes
+    // out in pieces, broken wherever the lead skipped the grain. The pieces are
+    // then separate blobs, and one digit arrives as two or three. Thickening by
+    // a pixel closes those hairline breaks, and a pixel is far less than the
+    // space between digits, so it joins a digit to itself and not to its
+    // neighbour.
+    // How far to reach is set by how thick the strokes are. A break is a gap in
+    // a stroke, so it scales with the stroke: a pencil line on a photographed
+    // page is tens of pixels wide and skips by several, while a digit on a
+    // cheque is three pixels wide and has no room to skip at all. Three fixed
+    // steps mend the photographs and merge a cheque's whole amount into one
+    // blob, which took ORAND from 6% to nothing.
+    GrayImage connected = mask;
+    // Bounded twice over. By the stroke width, because a break is a gap in a
+    // stroke and scales with it; and by the height of the image, because that
+    // is what sets how much clear paper lies between one digit and the next.
+    // A cheque's amount is 44 pixels tall and its digits almost touch, so there
+    // is no room to reach at all, and reaching anyway merged the whole amount
+    // into one blob and took ORAND from 6% to nothing.
+    const unsigned int reach = std::min({3u,
+                                         static_cast<unsigned int>(stroke_width(mask) / 2.0),
+                                         static_cast<unsigned int>(mask.height / 80)});
+    for (unsigned int step = 0; step < reach; step++) {
+        connected = grow_strokes(connected, true);
+    }
     unsigned int count = 0;
-    const std::vector<unsigned int> labels = label_blobs(mask, count);
+    const std::vector<unsigned int> labels = label_blobs(connected, count);
     if (count == 0) {
         return segments;
     }
