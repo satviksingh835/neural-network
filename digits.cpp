@@ -41,7 +41,7 @@ const string MODEL_PATH = "digits.model";
 
 // Hidden units. Wide enough to hold a stroke vocabulary for ten digits,
 // narrow enough that an epoch over the whole dataset stays in seconds.
-constexpr uint HIDDEN = 256;
+constexpr uint HIDDEN = 128;
 
 // Below this, the output the network settled on was barely ahead of the others.
 // A sigmoid output near 0.5 means it is unconvinced, and that usually means the
