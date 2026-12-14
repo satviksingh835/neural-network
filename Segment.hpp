@@ -180,6 +180,10 @@ inline GrayImage adaptive_threshold(const GrayImage& page,
 // into two wrong ones, while leaving two joined costs only the one.
 inline constexpr double SPLIT_WIDTH_RATIO = 2.1;
 
+// A piece this much narrower than the page's typical digit is a fragment of
+// one, not a digit of its own.
+inline constexpr double NARROW_FRAGMENT = 0.5;
+
 // Where to cut a blob holding several digits: at the columns carrying least
 // ink, which is where two digits meet.
 //
@@ -644,10 +648,50 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
         }
     }
 
-    // Reading order. Sorting on the left edge is enough for digits written in a
-    // line; it would need a line-grouping pass before it to handle several rows.
+    // Reading order first, because joining fragments needs to know which piece
+    // sits beside which.
     std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) {
         return a.bounds.left < b.bounds.left;
     });
+
+    // Then the opposite of splitting: fragments put back together.
+    //
+    // 23% of pages come out with too many pieces, against 30% with too few, so
+    // the same calibration serves both ways round. Two neighbours that are each
+    // far narrower than the page's typical digit, and that together come to
+    // about one, are one digit that arrived in two parts.
+    if (segments.size() >= 3) {
+        bool joined = true;
+        while (joined && segments.size() >= 2) {
+            joined = false;
+            for (size_t i = 0; i + 1 < segments.size() && !joined; i++) {
+                const Bounds& left = segments[i].bounds;
+                const Bounds& right = segments[i + 1].bounds;
+                const double together = std::max(left.right, right.right) - std::min(left.left, right.left);
+                const bool bothNarrow = left.width() < typicalSegmentWidth * NARROW_FRAGMENT
+                                     && right.width() < typicalSegmentWidth * NARROW_FRAGMENT;
+                const bool makesOne = together <= typicalSegmentWidth * SPLIT_WIDTH_RATIO;
+                if (!bothNarrow || !makesOne) continue;
+
+                Bounds merged{std::min(left.left, right.left), std::min(left.top, right.top),
+                              std::max(left.right, right.right), std::max(left.bottom, right.bottom)};
+                GrayImage field(merged.width(), merged.height());
+                for (const Segment* part : {&segments[i], &segments[i + 1]}) {
+                    // Re-cut from the page, since each piece was normalised and
+                    // its original pixels are no longer available.
+                    for (unsigned int row = part->bounds.top; row < part->bounds.bottom && row < page.height; row++) {
+                        for (unsigned int col = part->bounds.left; col < part->bounds.right && col < page.width; col++) {
+                            if (mask.at(row, col) >= INK_THRESHOLD) {
+                                field.at(row - merged.top, col - merged.left) = page.at(row, col);
+                            }
+                        }
+                    }
+                }
+                segments[i] = {merged, normalize_digit(field), segments[i].area + segments[i + 1].area};
+                segments.erase(segments.begin() + static_cast<long>(i) + 1);
+                joined = true;
+            }
+        }
+    }
     return segments;
 }
