@@ -647,6 +647,118 @@ int dump_segments(const string& path, const string& directory) {
     }
 }
 
+// A piece wider than this against the page's typical digit is worth trying to
+// cut in two, even though geometry alone would leave it alone. Low enough to
+// catch a digit joined to a 1, which is only about a third wider than one
+// digit rather than twice as wide.
+constexpr double RETRY_SPLIT_RATIO = 1.3;
+
+// And by this much more confidently, not merely a shade. Without a margin the
+// cut is taken on noise, and pages cut correctly start coming apart: the
+// right-count rate on CVL strings fell from 52% to 44% before this was added.
+constexpr double RETRY_SPLIT_MARGIN = 0.02;
+
+// Cuts a piece in two and keeps the cut only if the classifier is happier with
+// the halves than it was with the whole.
+//
+// Geometry cannot settle this on its own. A 3 joined to a 1 measures 79 pixels
+// where a digit on that page measures 59, which is nowhere near the doubling
+// that marks two digits, and a genuinely broad 2 on the same page measures 67.
+// Proposing the cut by width and judging it by how confidently each half reads
+// uses the one thing that can tell them apart.
+bool try_splitting(const Network& net, const Segment& piece, double whole,
+                   GrayImage& leftOut, GrayImage& rightOut, double& leftConf, double& rightConf) {
+    if (piece.ink.empty() || piece.typical_width <= 0.0) return false;
+    if (piece.ink.width < piece.typical_width * RETRY_SPLIT_RATIO) return false;
+
+    // Cut at the emptiest column in the middle third, which is where two digits
+    // meet; outside that band the thin places are inside a digit, not between.
+    vector<double> inkPerColumn(piece.ink.width, 0.0);
+    for (uint row = 0; row < piece.ink.height; row++) {
+        for (uint col = 0; col < piece.ink.width; col++) inkPerColumn[col] += piece.ink.at(row, col);
+    }
+    const uint from = piece.ink.width / 3;
+    const uint to = (piece.ink.width * 2) / 3;
+    if (to <= from + 1) return false;
+    uint cut = from;
+    for (uint col = from; col < to; col++) if (inkPerColumn[col] < inkPerColumn[cut]) cut = col;
+
+    GrayImage left(cut, piece.ink.height), right(piece.ink.width - cut, piece.ink.height);
+    for (uint row = 0; row < piece.ink.height; row++) {
+        for (uint col = 0; col < piece.ink.width; col++) {
+            if (col < cut) left.at(row, col) = piece.ink.at(row, col);
+            else right.at(row, col - cut) = piece.ink.at(row, col);
+        }
+    }
+    if (left.width < 3 || right.width < 3) return false;
+
+    leftOut = normalize_digit(left);
+    rightOut = normalize_digit(right);
+    best_label(classify(net, leftOut), leftConf);
+    best_label(classify(net, rightOut), rightConf);
+
+    // Both halves have to be read better than the whole was. Demanding it of
+    // both, not of their average, keeps a confident half from carrying a piece
+    // of nonsense along with it.
+    // Per digit, so that one reading can be weighed against the other at all.
+    // Two digits read at 0.9 and 0.8 is not "0.8 of an answer" against a single
+    // digit's 0.85; it is 0.85 per digit either way, and the geometric mean is
+    // what makes the two comparable.
+    return std::sqrt(leftConf * rightConf) > whole + RETRY_SPLIT_MARGIN;
+}
+
+// Two neighbours this far apart, measured against a digit's width, are too far
+// apart to be halves of one.
+constexpr double RETRY_JOIN_GAP = 0.45;
+
+// And no wider than this together. Looser than the ratio used for splitting,
+// because the typical width is itself measured from pieces that include the
+// fragments: a 4 drawn in two strokes came to 53 pixels against a typical of
+// 25, just over twice, and was refused on geometry before the classifier was
+// ever asked. The confidence test is the real guard here, so the width only
+// has to rule out the obviously absurd.
+constexpr double RETRY_JOIN_WIDTH = 2.1;
+
+// Joins two neighbours and keeps the join only if the result reads better than
+// the worse of the two did.
+//
+// The mirror of try_splitting, and needed for the same reason: a 4 drawn in two
+// strokes arrives as two pieces that are each read confidently as something
+// else, a 6 and a 1, so nothing about either piece alone says they belong
+// together. What says so is that the two of them together read as one digit
+// more convincingly than either read apart.
+bool try_joining(const Network& net, const Segment& left, const Segment& right,
+                 GrayImage& joinedOut, double& joinedConf, double worse) {
+    if (left.ink.empty() || right.ink.empty() || left.typical_width <= 0.0) return false;
+
+    const unsigned int gap = right.bounds.left > left.bounds.right
+        ? right.bounds.left - left.bounds.right : 0;
+    if (gap > left.typical_width * RETRY_JOIN_GAP) return false;
+
+    const unsigned int together = max(left.bounds.right, right.bounds.right) - min(left.bounds.left, right.bounds.left);
+    if (together > left.typical_width * RETRY_JOIN_WIDTH) return false;  // plainly two digits
+
+    Bounds box{min(left.bounds.left, right.bounds.left), min(left.bounds.top, right.bounds.top),
+               max(left.bounds.right, right.bounds.right), max(left.bounds.bottom, right.bounds.bottom)};
+    GrayImage field(box.width(), box.height());
+    const Segment* parts[] = {&left, &right};
+    for (const Segment* part : parts) {
+        for (uint row = 0; row < part->ink.height; row++) {
+            for (uint col = 0; col < part->ink.width; col++) {
+                const uint y = part->bounds.top + row - box.top;
+                const uint x = part->bounds.left + col - box.left;
+                if (y < field.height && x < field.width) {
+                    field.at(y, x) = max(field.at(y, x), part->ink.at(row, col));
+                }
+            }
+        }
+    }
+
+    joinedOut = normalize_digit(field);
+    best_label(classify(net, joinedOut), joinedConf);
+    return joinedConf > worse + RETRY_SPLIT_MARGIN;  // worse is now the pair's geometric mean
+}
+
 // The demo: find the digits on a page, read each one, print the number.
 int read_number(const string& path, bool art) {
     try {
@@ -663,22 +775,75 @@ int read_number(const string& path, bool art) {
             return 1;
         }
 
+        // Neighbours are offered to the classifier as a pair first: where a
+        // digit arrived in two strokes, the two together read as one digit
+        // better than either reads alone.
+        vector<Segment> pieces = segments;
+        bool joinedAny = true;
+        while (joinedAny && pieces.size() >= 2) {
+            joinedAny = false;
+            for (size_t i = 0; i + 1 < pieces.size() && !joinedAny; i++) {
+                double leftConf = 0.0, rightConf = 0.0;
+                best_label(classify(net, pieces[i].digit), leftConf);
+                best_label(classify(net, pieces[i + 1].digit), rightConf);
+
+                GrayImage joined;
+                double joinedConf = 0.0;
+                // Against the pair's geometric mean, which is their confidence
+                // per digit. Beating only the weaker of the two lets a confident
+                // piece be dragged into a merge, which turned an 8 and a 9 into
+                // a single 3; beating the stronger is too strict to ever join a
+                // digit that was drawn in two strokes.
+                if (!try_joining(net, pieces[i], pieces[i + 1], joined, joinedConf,
+                                 sqrt(leftConf * rightConf))) continue;
+
+                Segment merged = pieces[i];
+                merged.bounds = {min(pieces[i].bounds.left, pieces[i + 1].bounds.left),
+                                 min(pieces[i].bounds.top, pieces[i + 1].bounds.top),
+                                 max(pieces[i].bounds.right, pieces[i + 1].bounds.right),
+                                 max(pieces[i].bounds.bottom, pieces[i + 1].bounds.bottom)};
+                merged.digit = joined;
+                merged.area = pieces[i].area + pieces[i + 1].area;
+                pieces[i] = merged;
+                pieces.erase(pieces.begin() + static_cast<long>(i) + 1);
+                joinedAny = true;
+            }
+        }
+
         string number;
         vector<double> confidences;
-        for (const Segment& segment : segments) {
-            const Matrix averaged = classify(net, segment.digit);
+        vector<Bounds> boxes;
+        for (const Segment& segment : pieces) {
             double confidence = 0.0;
-            const uint predicted = best_label(averaged, confidence);
+            uint predicted = best_label(classify(net, segment.digit), confidence);
+
+            // A wide piece gets a second look: cut it and keep the cut only if
+            // both halves read better than the whole did.
+            GrayImage left, right;
+            double leftConf = 0.0, rightConf = 0.0;
+            if (try_splitting(net, segment, confidence, left, right, leftConf, rightConf)) {
+                const uint leftDigit = best_label(classify(net, left), leftConf);
+                const uint rightDigit = best_label(classify(net, right), rightConf);
+                number += static_cast<char>('0' + leftDigit);
+                number += static_cast<char>('0' + rightDigit);
+                confidences.push_back(leftConf);
+                confidences.push_back(rightConf);
+                boxes.push_back(segment.bounds);
+                boxes.push_back(segment.bounds);
+                continue;
+            }
+
             number += static_cast<char>('0' + predicted);
             confidences.push_back(confidence);
+            boxes.push_back(segment.bounds);
         }
 
         cout << '\n' << number << "\n\n";
 
         cout << "  " << left << setw(8) << "digit" << setw(16) << "position"
              << setw(14) << "size" << "confidence\n";
-        for (size_t i = 0; i < segments.size(); i++) {
-            const Bounds& box = segments[i].bounds;
+        for (size_t i = 0; i < number.size(); i++) {
+            const Bounds& box = boxes[i];
             cout << "  " << setw(8) << number[i]
                  << setw(16) << ("x=" + to_string(box.left) + ",y=" + to_string(box.top))
                  << setw(14) << (to_string(box.width()) + "x" + to_string(box.height()))

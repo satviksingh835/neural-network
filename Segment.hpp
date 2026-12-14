@@ -16,6 +16,13 @@ struct Segment {
     Bounds bounds;       // where it sat on the page
     GrayImage digit;     // DIGIT_SIZE square, ready for the network
     unsigned int area = 0;  // inked pixels, before normalising
+    // The ink as it was cut from the page, before normalising. Kept so that a
+    // caller holding a classifier can try cutting a piece again and see
+    // whether the halves are read more confidently than the whole; geometry
+    // alone cannot tell a wide digit from two narrow ones.
+    GrayImage ink;
+    // What one digit measures on the page this came from, for the same reason.
+    double typical_width = 0.0;
 };
 
 // A pixel is ink if it is this much above the average of its neighbourhood.
@@ -184,6 +191,10 @@ inline constexpr double SPLIT_WIDTH_RATIO = 2.1;
 // one, not a digit of its own.
 inline constexpr double NARROW_FRAGMENT = 0.5;
 
+// A piece smaller than this against the typical digit is a fleck, not a digit.
+inline constexpr double SPECK_WIDTH = 0.3;
+inline constexpr double SPECK_HEIGHT = 0.6;
+
 // Where to cut a blob holding several digits: at the columns carrying least
 // ink, which is where two digits meet.
 //
@@ -272,7 +283,7 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     // into one blob and took ORAND from 6% to nothing.
     const unsigned int reach = std::min({3u,
                                          static_cast<unsigned int>(stroke_width(mask) / 2.0),
-                                         static_cast<unsigned int>(mask.height / 80)});
+                                         static_cast<unsigned int>(mask.height / 65)});
     for (unsigned int step = 0; step < reach; step++) {
         connected = grow_strokes(connected, true);
     }
@@ -616,13 +627,18 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     std::vector<unsigned int> segmentWidths;
     for (const RawSegment& piece : raw) segmentWidths.push_back(piece.box.width());
     std::sort(segmentWidths.begin(), segmentWidths.end());
+    // The middle width. Reading it from the upper quarter instead was tried,
+    // since fragments drag the median below any real digit, and it does help a
+    // fragmented page; but it over-estimates on pages that are cut correctly
+    // and costs more elsewhere than it gains, CVL strings falling from 14.0%
+    // to 12.4%.
     const double typicalSegmentWidth = segmentWidths[segmentWidths.size() / 2];
 
     for (const RawSegment& piece : raw) {
         const std::vector<unsigned int> cuts =
             (raw.size() >= 2) ? find_split_columns(piece.ink, typicalSegmentWidth) : std::vector<unsigned int>();
         if (cuts.empty()) {
-            segments.push_back({piece.box, normalize_digit(piece.ink), piece.area});
+            segments.push_back({piece.box, normalize_digit(piece.ink), piece.area, piece.ink, typicalSegmentWidth});
             continue;
         }
 
@@ -644,7 +660,7 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
                 }
             }
             const Bounds partBox{piece.box.left + from, piece.box.top, piece.box.left + to, piece.box.bottom};
-            segments.push_back({partBox, normalize_digit(slice), sliceArea});
+            segments.push_back({partBox, normalize_digit(slice), sliceArea, slice, typicalSegmentWidth});
         }
     }
 
@@ -653,6 +669,16 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) {
         return a.bounds.left < b.bounds.left;
     });
+
+    // Specks that reached this far are dropped first. A piece a quarter the
+    // width of a digit and half its height is not one, however confidently it
+    // is classified: on one test page an eight by sixteen fleck was read as a
+    // digit and added to the end of the number.
+    segments.erase(std::remove_if(segments.begin(), segments.end(), [&](const Segment& piece) {
+        return segments.size() > 1
+            && piece.bounds.width() < typicalSegmentWidth * SPECK_WIDTH
+            && piece.bounds.height() < typicalSegmentWidth * SPECK_HEIGHT;
+    }), segments.end());
 
     // Then the opposite of splitting: fragments put back together.
     //
@@ -687,7 +713,7 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
                         }
                     }
                 }
-                segments[i] = {merged, normalize_digit(field), segments[i].area + segments[i + 1].area};
+                segments[i] = {merged, normalize_digit(field), segments[i].area + segments[i + 1].area, field, typicalSegmentWidth};
                 segments.erase(segments.begin() + static_cast<long>(i) + 1);
                 joined = true;
             }
