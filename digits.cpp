@@ -430,7 +430,7 @@ int train_combined(uint didaPerClass, int epochs, double learningRate, uint batc
         };
 
         const auto loadStart = chrono::steady_clock::now();
-        const Dataset training = load_digit_sources(sources, 1, show);
+        const Dataset training = load_digit_sources(sources, 1, show, AUGMENTED_COPIES);
         cout << "\r  " << training.training.size() << " training images loaded in "
              << fixed << setprecision(1)
              << chrono::duration<double>(chrono::steady_clock::now() - loadStart).count() << "s\n";
@@ -458,10 +458,15 @@ int train_combined(uint didaPerClass, int epochs, double learningRate, uint batc
         int sinceBest = 0;
         Network best = net;
 
+        double lastLoss = 0.0;
         const auto watch = [&](int epoch, double loss) {
+            // Loss is measured every few epochs, not every one. Printing the
+            // unmeasured epochs as 0.0000 reads as a result rather than as a
+            // gap, so the last real figure is carried forward instead.
+            if (loss > 0.0) lastLoss = loss;
             const double unseen = accuracy(net, validation.training);
             cout << "  epoch " << setw(3) << (epoch + 1)
-                 << "   loss " << fixed << setprecision(4) << loss
+                 << "   loss " << fixed << setprecision(4) << lastLoss
                  << "   unseen writers " << setprecision(2) << unseen << "%";
             if (unseen > bestAccuracy) {
                 bestAccuracy = unseen;
@@ -484,8 +489,11 @@ int train_combined(uint didaPerClass, int epochs, double learningRate, uint batc
         };
 
         const auto trainStart = chrono::steady_clock::now();
+        // Loss measured every third epoch: it is a second pass over a set that
+        // augmentation has tripled, and the stopping decision is made on the
+        // validation accuracy, which is measured every epoch regardless.
         const vector<double> history = net.stochastic_gradient_descent(
-            training.training, learningRate, 0.9, epochs, batchSize, 1, 1, watch);
+            training.training, learningRate, 0.9, epochs, batchSize, 1, 3, watch);
         const double elapsed = chrono::duration<double>(chrono::steady_clock::now() - trainStart).count();
 
         if (bestEpoch > 0) {
@@ -656,7 +664,7 @@ constexpr double RETRY_SPLIT_RATIO = 1.3;
 // And by this much more confidently, not merely a shade. Without a margin the
 // cut is taken on noise, and pages cut correctly start coming apart: the
 // right-count rate on CVL strings fell from 52% to 44% before this was added.
-constexpr double RETRY_SPLIT_MARGIN = 0.02;
+constexpr double RETRY_SPLIT_MARGIN = 0.20;
 
 // Cuts a piece in two and keeps the cut only if the classifier is happier with
 // the halves than it was with the whole.

@@ -182,6 +182,14 @@ inline Dataset load_digits(const std::string& root,
     return dataset;
 }
 
+// How many altered copies of each image to add to the training set.
+//
+// A hand varies between one writing of a digit and the next, and the network
+// only ever sees each image once as it was scanned. Shifting, turning and
+// scaling it slightly makes more of the same digit without needing more paper,
+// and teaches the network that a digit is a shape rather than a position.
+inline constexpr unsigned int AUGMENTED_COPIES = 2;
+
 // Reads several sources into one training set, capping each per class so that
 // a large source does not drown a small one.
 //
@@ -192,7 +200,8 @@ inline Dataset load_digits(const std::string& root,
 // was trained on rather than recognising digits.
 inline Dataset load_digit_sources(const std::vector<DigitSource>& sources,
                                   unsigned int seed = 1,
-                                  const std::function<void(unsigned int, unsigned int)>& progress = nullptr) {
+                                  const std::function<void(unsigned int, unsigned int)>& progress = nullptr,
+                                  unsigned int augmented = 0) {
     Dataset dataset;
     dataset.inputs = DIGIT_SIZE * DIGIT_SIZE;
     dataset.per_label.assign(DIGIT_CLASSES, 0);
@@ -226,10 +235,20 @@ inline Dataset load_digit_sources(const std::vector<DigitSource>& sources,
 
     const unsigned int expected = static_cast<unsigned int>(chosen.size());
     unsigned int done = 0;
+    std::mt19937 shake(seed + 991);
+    std::uniform_real_distribution<double> shift(-2.0, 2.0);
+    std::uniform_real_distribution<double> turn(-10.0, 10.0);
     for (const auto& entry : chosen) {
         const GrayImage normalized = normalize_digit(load_ink(entry.first));
-        dataset.training.push_back({to_column(normalized), one_hot(entry.second)});
+        const Matrix target = one_hot(entry.second);
+        dataset.training.push_back({to_column(normalized), target});
         dataset.per_label[entry.second]++;
+
+        for (unsigned int copy = 0; copy < augmented; copy++) {
+            const GrayImage altered = nudge(normalized, shift(shake), shift(shake), turn(shake));
+            dataset.training.push_back({to_column(altered), target});
+        }
+
         done++;
         if (progress) progress(done, expected);
     }
