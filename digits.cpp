@@ -19,6 +19,7 @@
 #include "Matrix.hpp"
 #include "Network.hpp"
 #include "Segment.hpp"
+#include "Tally.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -210,15 +211,22 @@ Network build_network(uint inputs, uint hidden, uint outputs, mt19937& gen) {
 // Accuracy broken down by digit. An overall figure hides the case that matters:
 // one digit the network never gets right while the rest carry the average.
 void report_per_label(const Network& net, const vector<Example>& examples) {
-    vector<uint> seen(DIGIT_CLASSES, 0);
-    vector<uint> correct(DIGIT_CLASSES, 0);
+    Tally<uint> seen;
+    Tally<uint> correct;
+    // Keyed by the pair it got wrong, which an array cannot index and a map can.
+    Tally<pair<uint, uint>> confused;
+
     for (const Example& example : examples) {
         const ForwardResult results = net.forward(example.x);
         double confidence = 0.0;
         const uint predicted = best_label(results.activation_results.back(), confidence);
         const uint actual = label_of(example.y);
-        seen[actual]++;
-        if (predicted == actual) correct[actual]++;
+        seen.add(actual);
+        if (predicted == actual) {
+            correct.add(actual);
+        } else {
+            confused.add({actual, predicted});
+        }
     }
 
     cout << "  per digit:";
@@ -227,6 +235,16 @@ void report_per_label(const Network& net, const vector<Example>& examples) {
         cout << "  " << label << "=" << fixed << setprecision(0) << rate << "%";
     }
     cout << '\n';
+
+    const vector<pair<pair<uint, uint>, uint>> worst = confused.ranked();
+    if (!worst.empty()) {
+        cout << "  most confused:";
+        for (size_t i = 0; i < min<size_t>(4, worst.size()); i++) {
+            cout << "  " << worst[i].first.first << "->" << worst[i].first.second
+                 << " (" << worst[i].second << ")";
+        }
+        cout << '\n';
+    }
 }
 
 int train(uint perClass, int epochs, double learningRate, uint batchSize, bool plot) {
@@ -887,6 +905,19 @@ int read_number(const string& path, bool art) {
             }
         }
         return 0;
+    } catch (const out_of_range& error) {
+        // Thrown by Matrix when a row index runs past the end. Caught apart
+        // from the rest because it means a shape was computed wrongly inside
+        // this program, not that the file on disk was bad; those two call for
+        // different things from whoever reads the message.
+        cerr << "internal error, an index ran past the end: " << error.what() << '\n';
+        return 2;
+    } catch (const runtime_error& error) {
+        // Thrown by load_ink when the image cannot be decoded. The one failure
+        // a reader can actually act on, so it says what was expected.
+        cerr << "could not read that image: " << error.what() << '\n';
+        cerr << "  (expected a jpeg or png photograph of a written number)\n";
+        return 1;
     } catch (const exception& error) {
         cerr << "error: " << error.what() << '\n';
         return 1;

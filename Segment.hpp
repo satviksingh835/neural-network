@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "Image.hpp"
+#include "Tally.hpp"
 
 // Finding the individual digits written on a page.
 //
@@ -371,8 +372,7 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     for (unsigned int label : substantial) {
         widths.push_back(boxes[label].right - boxes[label].left + 1);
     }
-    std::sort(widths.begin(), widths.end());
-    const unsigned int typicalWidth = widths.empty() ? 1 : std::max(1u, widths[widths.size() / 2]);
+    const unsigned int typicalWidth = widths.empty() ? 1 : std::max(1u, median(widths));
     const bool holdsALine = page.width >= typicalWidth * 3;
 
     if (holdsALine && substantial.size() >= 3) {
@@ -420,8 +420,7 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
             for (unsigned int label : line) {
                 heights.push_back(boxes[label].bottom - boxes[label].top + 1);
             }
-            std::sort(heights.begin(), heights.end());
-            const double middle = heights[heights.size() / 2];
+            const double middle = median(heights);
             // Weighed by ink, not counted. The ticks printed down the foot of a
             // notebook page are small, many and all alike, so counting hands
             // them the page over the four digits written at the top; they carry
@@ -453,11 +452,9 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
 
     unsigned int ceiling = biggest;
     if (substantial.size() >= 3) {
-        std::vector<unsigned int> sortedAreas;
-        for (unsigned int label : substantial) sortedAreas.push_back(areas[label]);
-        std::sort(sortedAreas.begin(), sortedAreas.end());
-        const unsigned int typical = sortedAreas[sortedAreas.size() / 2];
-        ceiling = static_cast<unsigned int>(typical * SEGMENT_BACKGROUND_MULTIPLE);
+        std::vector<unsigned int> areasKept;
+        for (unsigned int label : substantial) areasKept.push_back(areas[label]);
+        ceiling = static_cast<unsigned int>(median(areasKept) * SEGMENT_BACKGROUND_MULTIPLE);
     }
 
     // Only now is the largest blob a digit rather than a desk, so only now does
@@ -626,13 +623,12 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
     // than the median width does between pages.
     std::vector<unsigned int> segmentWidths;
     for (const RawSegment& piece : raw) segmentWidths.push_back(piece.box.width());
-    std::sort(segmentWidths.begin(), segmentWidths.end());
     // The middle width. Reading it from the upper quarter instead was tried,
     // since fragments drag the median below any real digit, and it does help a
     // fragmented page; but it over-estimates on pages that are cut correctly
     // and costs more elsewhere than it gains, CVL strings falling from 14.0%
     // to 12.4%.
-    const double typicalSegmentWidth = segmentWidths[segmentWidths.size() / 2];
+    const double typicalSegmentWidth = median(segmentWidths);
 
     for (const RawSegment& piece : raw) {
         const std::vector<unsigned int> cuts =

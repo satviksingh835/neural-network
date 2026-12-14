@@ -14,11 +14,20 @@ class Matrix {
 
 	unsigned int rows = 0;
 	unsigned int cols = 0;
-	// Row-major and contiguous. A vector of row vectors spreads a matrix over
-	// as many allocations as it has rows, which costs a pointer chase per row
-	// and defeats the cache in the multiply; training does that millions of
-	// times.
-	std::vector<double> data;
+	// Row-major, contiguous, and owned outright. A vector of row vectors
+	// spreads a matrix over as many allocations as it has rows, which costs a
+	// pointer chase per row and defeats the cache in the multiply; training
+	// does that millions of times.
+	//
+	// The buffer is held as a bare pointer rather than a vector so the class
+	// states its own ownership: it allocates in its constructors, releases in
+	// its destructor, and hands the buffer over rather than copying it when a
+	// matrix is moved.
+	// count is declared before data because members are initialised in the
+	// order they are declared here, not in the order the constructor lists
+	// them, and data's size comes from count.
+	size_t count = 0;
+	double* data = nullptr;
 
 	double& at(unsigned int row, unsigned int col) { return data[row * cols + col]; }
 	double at(unsigned int row, unsigned int col) const { return data[row * cols + col]; }
@@ -47,7 +56,7 @@ class Matrix {
 
 	double zero_tolerance() const {
 		double largest = 0.0;
-		for (double x : data) largest = std::max(largest, std::abs(x));
+		for (size_t i = 0; i < count; i++) largest = std::max(largest, std::abs(data[i]));
 		return REL_EPS * largest;
 	}
 
@@ -110,9 +119,59 @@ class Matrix {
 	};
 
 	Matrix(unsigned int rows, unsigned int cols)
-		: rows(rows), cols(cols), data(static_cast<size_t>(rows) * cols, 0.0) {}
+		: rows(rows), cols(cols),
+		  count(static_cast<size_t>(rows) * cols),
+		  data(count > 0 ? new double[count]() : nullptr) {}
+
 
 	Matrix() : Matrix(0, 0) {}
+
+	// Owning a buffer by hand means saying what happens in all five cases, not
+	// only the one that allocates.
+
+	~Matrix() { delete[] data; }
+
+	Matrix(const Matrix& other)
+		: rows(other.rows), cols(other.cols), count(other.count),
+		  data(other.count > 0 ? new double[other.count] : nullptr) {
+		std::copy(other.data, other.data + other.count, data);
+	}
+
+	// Moving hands the buffer over instead of copying it. This is not a nicety:
+	// every operator here returns a Matrix by value, and the weight matrix of
+	// the first layer is 128 by 784, so copying one on every return would mean
+	// copying eight hundred kilobytes millions of times over a training run.
+	Matrix(Matrix&& other) noexcept
+		: rows(other.rows), cols(other.cols), count(other.count), data(other.data) {
+		other.data = nullptr;
+		other.count = 0;
+		other.rows = other.cols = 0;
+	}
+
+	Matrix& operator=(const Matrix& other) {
+		if (this == &other) return *this;
+		double* fresh = other.count > 0 ? new double[other.count] : nullptr;
+		std::copy(other.data, other.data + other.count, fresh);
+		delete[] data;
+		data = fresh;
+		rows = other.rows;
+		cols = other.cols;
+		count = other.count;
+		return *this;
+	}
+
+	Matrix& operator=(Matrix&& other) noexcept {
+		if (this == &other) return *this;
+		delete[] data;
+		data = other.data;
+		rows = other.rows;
+		cols = other.cols;
+		count = other.count;
+		other.data = nullptr;
+		other.count = 0;
+		other.rows = other.cols = 0;
+		return *this;
+	}
 
 	unsigned int get_rows() const { return rows; }
 	unsigned int get_cols() const { return cols; }
@@ -144,7 +203,7 @@ class Matrix {
 		if (newRow.size() != static_cast<size_t>(cols)) {
 			throw std::invalid_argument("dimensionality mismatch");
 		}
-		std::copy(newRow.begin(), newRow.end(), data.begin() + static_cast<size_t>(row) * cols);
+		std::copy(newRow.begin(), newRow.end(), data + static_cast<size_t>(row) * cols);
 	}
 
 	void swap_rows(unsigned int a, unsigned int b) {
@@ -158,16 +217,16 @@ class Matrix {
 
 	// Sets every entry back to zero without giving up the allocation, so a
 	// gradient accumulator can be reused across epochs.
-	void fill_zero() { std::fill(data.begin(), data.end(), 0.0); }
+	void fill_zero() { std::fill(data, data + count, 0.0); }
 
 	RowView operator[](unsigned int row) {
 		check_row(row);
-		return RowView(data.data() + static_cast<size_t>(row) * cols);
+		return RowView(data + static_cast<size_t>(row) * cols);
 	}
 
 	ConstRowView operator[](unsigned int row) const {
 		check_row(row);
-		return ConstRowView(data.data() + static_cast<size_t>(row) * cols);
+		return ConstRowView(data + static_cast<size_t>(row) * cols);
 	}
 
 	Matrix operator+(const Matrix& other) const {
@@ -188,7 +247,7 @@ class Matrix {
 		if (rows != other.rows || cols != other.cols) {
 			throw std::invalid_argument("dimensionality mismatch");
 		}
-		for (size_t i = 0; i < data.size(); i++) {
+		for (size_t i = 0; i < count; i++) {
 			data[i] += other.data[i];
 		}
 		return *this;
@@ -198,14 +257,14 @@ class Matrix {
 		if (rows != other.rows || cols != other.cols) {
 			throw std::invalid_argument("dimensionality mismatch");
 		}
-		for (size_t i = 0; i < data.size(); i++) {
+		for (size_t i = 0; i < count; i++) {
 			data[i] -= other.data[i];
 		}
 		return *this;
 	}
 
 	Matrix& operator*=(double scalar) {
-		for (double& x : data) x *= scalar;
+		for (size_t i = 0; i < count; i++) data[i] *= scalar;
 		return *this;
 	}
 
