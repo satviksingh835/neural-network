@@ -51,6 +51,7 @@ int selftest();
 int make_sheet(const string& path, const string& wanted, unsigned int seed);
 int train_combined(uint didaPerClass, int epochs, double learningRate, uint batchSize);
 int read_number(const string& path, bool art);
+int dump_segments(const string& path, const string& directory);
 Network build_network(uint inputs, uint hidden, uint outputs, mt19937& gen);
 void report_per_label(const Network& net, const vector<Example>& examples);
 
@@ -92,6 +93,9 @@ int main(int argc, char** argv) {
     if (command == "read" && arguments.size() >= 2) {
         const bool art = find(arguments.begin(), arguments.end(), "--art") != arguments.end();
         return read_number(arguments[1], art);
+    }
+    if (command == "dump" && arguments.size() == 3) {
+        return dump_segments(arguments[1], arguments[2]);
     }
     if (command == "sheet" && arguments.size() >= 2) {
         const string wanted = arguments.size() > 2 ? arguments[2] : string();
@@ -618,6 +622,29 @@ Matrix classify(const Network& net, const GrayImage& digit) {
         total += results.activation_results.back();
     }
     return total * (1.0 / VIEWS.size());
+}
+
+// Writes each segmented digit out as a 28x28 image, in reading order.
+//
+// Here so that a different classifier can be measured on exactly the segments
+// this one is given. Comparing two classifiers that each did their own
+// segmenting would say nothing about either.
+int dump_segments(const string& path, const string& directory) {
+    try {
+        const GrayImage page = load_ink(path);
+        const vector<Segment> segments = segment_digits(page);
+        filesystem::create_directories(directory);
+        for (size_t i = 0; i < segments.size(); i++) {
+            char name[32];
+            snprintf(name, sizeof(name), "%02zu.png", i);
+            save_ink_png(segments[i].digit, directory + "/" + name);
+        }
+        cout << segments.size() << '\n';
+        return 0;
+    } catch (const exception& error) {
+        cerr << "error: " << error.what() << '\n';
+        return 1;
+    }
 }
 
 // The demo: find the digits on a page, read each one, print the number.

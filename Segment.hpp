@@ -175,6 +175,59 @@ inline GrayImage adaptive_threshold(const GrayImage& page,
 // needs the page deskewed before its lines can be found, which is a larger
 // piece of work than this file should grow.
 
+// A blob this much wider than the page's typical digit is holding more than
+// one. Generous, because cutting a digit that was whole turns one right answer
+// into two wrong ones, while leaving two joined costs only the one.
+inline constexpr double SPLIT_WIDTH_RATIO = 2.1;
+
+// Where to cut a blob holding several digits: at the columns carrying least
+// ink, which is where two digits meet.
+//
+// How many to cut it into comes from the page, not from the blob's shape. Most
+// of a page segments correctly even when part of it does not, so the width of
+// the digits that worked says how many are packed into the one that did not.
+inline std::vector<unsigned int> find_split_columns(const GrayImage& digit, double typicalWidth) {
+    std::vector<unsigned int> cuts;
+    if (digit.empty() || typicalWidth <= 0.0 || digit.width < typicalWidth * SPLIT_WIDTH_RATIO) {
+        return cuts;
+    }
+
+    const unsigned int pieces = static_cast<unsigned int>(std::lround(digit.width / typicalWidth));
+    if (pieces < 2) {
+        return cuts;
+    }
+
+    std::vector<double> inkPerColumn(digit.width, 0.0);
+    for (unsigned int row = 0; row < digit.height; row++) {
+        for (unsigned int col = 0; col < digit.width; col++) {
+            inkPerColumn[col] += digit.at(row, col);
+        }
+    }
+
+    // One cut near each boundary between equal shares, nudged to the thinnest
+    // column nearby. Searching only near the expected boundary keeps a cut out
+    // of the hollow inside a 0 or the gap between the strokes of a 4, which
+    // carry little ink but are not boundaries.
+    const double share = static_cast<double>(digit.width) / pieces;
+    const unsigned int window = std::max(1u, static_cast<unsigned int>(share * 0.35));
+    for (unsigned int piece = 1; piece < pieces; piece++) {
+        const unsigned int centre = static_cast<unsigned int>(piece * share);
+        const unsigned int from = centre > window ? centre - window : 1;
+        const unsigned int to = std::min(digit.width - 1, centre + window);
+
+        unsigned int best = centre;
+        double least = -1.0;
+        for (unsigned int col = from; col < to; col++) {
+            if (least < 0.0 || inkPerColumn[col] < least) {
+                least = inkPerColumn[col];
+                best = col;
+            }
+        }
+        if (cuts.empty() || best > cuts.back()) cuts.push_back(best);
+    }
+    return cuts;
+}
+
 // Splits a page into its digits, left to right.
 //
 // Each digit is cut out on its own blob rather than on its bounding box: boxes
@@ -502,6 +555,11 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
         }
     }
 
+    // Collected first, before being normalised, because deciding whether one
+    // of them holds two digits needs to see all the others.
+    struct RawSegment { Bounds box; GrayImage ink; unsigned int area; };
+    std::vector<RawSegment> raw;
+
     for (size_t group = 0; group < groups.size(); group++) {
         Bounds box = groupBoxes[group];
 
@@ -522,19 +580,68 @@ inline std::vector<Segment> segment_digits(const GrayImage& page,
         // Copy out only the pixels belonging to this digit's own strokes, not
         // everything inside its box: boxes overlap when handwriting slants, and
         // copying the box would paste in a slice of the neighbouring digit.
-        GrayImage digit(box.width(), box.height());
-        for (unsigned int row = 0; row < digit.height; row++) {
-            for (unsigned int col = 0; col < digit.width; col++) {
+        GrayImage ink(box.width(), box.height());
+        for (unsigned int row = 0; row < ink.height; row++) {
+            for (unsigned int col = 0; col < ink.width; col++) {
                 const unsigned int pageRow = box.top + row;
                 const unsigned int pageCol = box.left + col;
                 const unsigned int label = labels[static_cast<size_t>(pageRow) * page.width + pageCol];
                 if (label != 0 && std::find(groups[group].begin(), groups[group].end(), label) != groups[group].end()) {
-                    digit.at(row, col) = page.at(pageRow, pageCol);
+                    ink.at(row, col) = page.at(pageRow, pageCol);
                 }
             }
         }
 
-        segments.push_back({box, normalize_digit(digit), area});
+        raw.push_back({box, std::move(ink), area});
+    }
+    if (raw.empty()) {
+        return segments;
+    }
+
+    // What one digit looks like on this page, taken as the middle width. Most
+    // of a page segments correctly even when some of it does not, so the ones
+    // that worked are the measure for the ones that did not. A fixed shape
+    // cannot do this job: a digit's width against its height varies enough
+    // between hands that any threshold either misses joined digits or cuts
+    // single ones in half.
+    // The middle width of the blobs found. Estimating it from height instead
+    // was tried, on the theory that joined digits inflate the median width;
+    // it over-splits badly, taking the right-count rate from 48% to 38%,
+    // because a digit's width against its height varies far more between hands
+    // than the median width does between pages.
+    std::vector<unsigned int> segmentWidths;
+    for (const RawSegment& piece : raw) segmentWidths.push_back(piece.box.width());
+    std::sort(segmentWidths.begin(), segmentWidths.end());
+    const double typicalSegmentWidth = segmentWidths[segmentWidths.size() / 2];
+
+    for (const RawSegment& piece : raw) {
+        const std::vector<unsigned int> cuts =
+            (raw.size() >= 2) ? find_split_columns(piece.ink, typicalSegmentWidth) : std::vector<unsigned int>();
+        if (cuts.empty()) {
+            segments.push_back({piece.box, normalize_digit(piece.ink), piece.area});
+            continue;
+        }
+
+        std::vector<unsigned int> edges;
+        edges.push_back(0);
+        edges.insert(edges.end(), cuts.begin(), cuts.end());
+        edges.push_back(piece.ink.width);
+        for (size_t part = 0; part + 1 < edges.size(); part++) {
+            const unsigned int from = edges[part];
+            const unsigned int to = edges[part + 1];
+            if (to <= from) continue;
+
+            GrayImage slice(to - from, piece.ink.height);
+            unsigned int sliceArea = 0;
+            for (unsigned int row = 0; row < piece.ink.height; row++) {
+                for (unsigned int col = from; col < to; col++) {
+                    slice.at(row, col - from) = piece.ink.at(row, col);
+                    if (piece.ink.at(row, col) >= INK_THRESHOLD) sliceArea++;
+                }
+            }
+            const Bounds partBox{piece.box.left + from, piece.box.top, piece.box.left + to, piece.box.bottom};
+            segments.push_back({partBox, normalize_digit(slice), sliceArea});
+        }
     }
 
     // Reading order. Sorting on the left edge is enough for digits written in a
