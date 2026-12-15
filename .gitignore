@@ -1,9 +1,22 @@
 /main
+/bench
+/digits
+bin/
 *.exe
 build/
 *.o
 *.d
 .DS_Store
-digits
-archive/
 imgui.ini
+digits.model.previous
+digits.selftest.model
+
+# datasets: hundreds of megabytes, fetched separately
+archive/
+archive */
+cvl-single-digits/
+cvl-strings-train/
+cvl-strings-eval/
+ORAND-CAR-2014/
+10000/
+dida/
