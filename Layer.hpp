@@ -35,7 +35,7 @@ class Layer {
         LayerOutput forward(const Matrix& x) const {
             Matrix z = weights * x + biases;
             Matrix a(z.get_rows(), z.get_cols());
-            for (uint i = 0; i < z.get_rows(); i++) {
+            for (unsigned int i = 0; i < z.get_rows(); i++) {
                 a[i][0] = activation(z[i][0]);
             }
             return {z, a};
