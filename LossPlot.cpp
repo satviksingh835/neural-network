@@ -12,6 +12,7 @@ void drawLossPlot(const vector<double>& loss_history) {
 
     if (ImPlot::BeginPlot("Training Loss")) {
         ImPlot::SetupAxes("Epoch", "Mean Squared Loss");
+        ImPlot::SetupAxisScale(ImAxis_Y1, ImPlotScale_Log10);
         ImPlot::PlotLine("Loss", loss_history.data(), static_cast<int>(loss_history.size()), 1.0, 1.0);
         ImPlot::EndPlot();
     }

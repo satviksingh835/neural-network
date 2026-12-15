@@ -134,8 +134,8 @@ class Network {
             for (const Example& example : examples) {
                 const ForwardResult results = forward(example.x);
                 const Matrix& prediction = results.activation_results.back();
-                for (uint i = 0; i < prediction.get_rows(); ++i) {
-                    for (uint j = 0; j < prediction.get_cols(); ++j) {
+                for (unsigned int i = 0; i < prediction.get_rows(); ++i) {
+                    for (unsigned int j = 0; j < prediction.get_cols(); ++j) {
                         const double error = prediction[i][j] - example.y[i][j];
                         total += error * error;
                     }
@@ -144,15 +144,14 @@ class Network {
             return total / examples.size();
         }
 
-        // A zeroed set of gradient matrices shaped like the network's own
-        // weights and biases, ready to accumulate into.
-        BackwardResult zero_gradients() const {
-            BackwardResult zero;
-            for (const Layer& layer : layers) {
-                const Matrix& W = layer.get_weights();
-                const Matrix& b = layer.get_biases();
-                zero.weights.push_back(Matrix(W.get_rows(), W.get_cols()));
-                zero.biases.push_back(Matrix(b.get_rows(), b.get_cols()));
+        // hardcoded for ReLU for now -- incomplete too
+        BackwardResult backward(const ForwardResult& forward, const Matrix& error) const {
+            std::vector<Matrix> weightGrads;
+            std::vector<Matrix> biasGrads;
+
+            Matrix deltaLast = 2.0 * error; // needs to be changed if we switch to a different loss function
+            for (unsigned int j = 0; j < deltaLast.get_rows(); ++j) {
+                deltaLast[j][0] *= layers.back().derivative(forward.weighted_results.back()[j][0]);
             }
             return zero;
         }
@@ -177,13 +176,10 @@ class Network {
             sum.weights[last].add_outer_product(delta, lastInput);
             sum.biases[last] += delta;
 
-            for (int i = static_cast<int>(layers.size()) - 2; i >= 0; i--) {
-                // The old code built a full diagonal matrix of derivatives and
-                // multiplied by it. That is an n-by-n allocation and n*n
-                // multiplies to do the work of n scalings, so scale in place.
-                Matrix propagated = layers[i + 1].get_weights().transpose_times(delta);
-                for (uint j = 0; j < propagated.get_rows(); ++j) {
-                    propagated[j][0] *= layers[i].derivative(forward.weighted_results[i][j][0]);
+            for (int i = layers.size() - 2; i >= 0; i--) {
+                Matrix diag = Matrix(forward.weighted_results[i].get_rows(), forward.weighted_results[i].get_rows());
+                for (unsigned int j = 0; j < diag.get_rows(); ++j) {
+                    diag[j][j] = layers[i].derivative(forward.weighted_results[i][j][0]);
                 }
                 delta = std::move(propagated);
 
