@@ -66,13 +66,19 @@ void report_per_label(const Network& net, const vector<Example>& examples);
 int main(int argc, char** argv) {
     const vector<string> arguments(argv + 1, argv + argc);
     if (arguments.empty()) {
-        cerr << "usage: digits read <image> [--art]\n"
-             << "       digits sheet <out.png> [number] [seed]\n"
-             << "       digits train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
-             << "       digits show <image>\n"
-             << "       digits show <label> <count>\n"
-             << "       digits check [per_class]\n"
-             << "       digits selftest\n";
+        // Named after however it was invoked: the same source builds both
+        // ./bin/main and ./digits, and a usage line naming the other one sends
+        // whoever reads it to a file that may not exist.
+        const string self = argc > 0 ? argv[0] : "digits";
+        cerr << "usage: " << self << " read <image> [--art]                read the number in a photo\n"
+             << "       " << self << " selftest                            quick end-to-end check\n"
+             << "       " << self << " sheet <out.png> [number] [seed]     make a test page\n"
+             << "       " << self << " show <image>                        show an image as the network sees it\n"
+             << "       " << self << " show <label> <count>                the same, for dataset images\n"
+             << "       " << self << " check [per_class]                   report dataset clean-up\n"
+             << "       " << self << " dump <image> <directory>            write each digit found as a png\n"
+             << "       " << self << " train [per_class] [epochs] [learning_rate] [batch_size] [--no-plot]\n"
+             << "       " << self << " train-combined [dida_per_class] [epochs] [learning_rate] [batch_size]\n";
         return 1;
     }
 
