@@ -7,15 +7,13 @@
 #include <random>
 #include <cmath>
 using namespace std;
-typedef unsigned int uint;
-
 double predict(const Network& net, const Matrix& x);
 double mean_loss(const Network& net, const vector<Example>& examples);
 
 int main() {
     // Hidden units. 2 is the minimum for XNOR, but a ReLU that starts negative
     // on every input is dead for good, so keep a few spare.
-    constexpr uint hidden = 4;
+    constexpr unsigned int hidden = 4;
     Matrix W1(hidden, 2), b1(hidden, 1);
     Matrix W2(1, hidden), b2(1, 1);
 
@@ -26,7 +24,7 @@ int main() {
     normal_distribution<double> dist1(0.0, sqrt(2.0 / W1.get_cols()));
     normal_distribution<double> dist2(0.0, sqrt(2.0 / W2.get_cols()));
 
-    for (uint i = 0; i < W1.get_rows(); i++) {
+    for (unsigned int i = 0; i < W1.get_rows(); i++) {
         vector<double> row(W1.get_cols());
         for (double& w : row) w = dist1(gen);
         W1.modify_row(i, row);

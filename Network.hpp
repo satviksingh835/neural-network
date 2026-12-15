@@ -51,8 +51,8 @@ class Network {
             for (const Example& example : examples) {
                 const ForwardResult results = forward(example.x);
                 const Matrix& prediction = results.activation_results.back();
-                for (uint i = 0; i < prediction.get_rows(); ++i) {
-                    for (uint j = 0; j < prediction.get_cols(); ++j) {
+                for (unsigned int i = 0; i < prediction.get_rows(); ++i) {
+                    for (unsigned int j = 0; j < prediction.get_cols(); ++j) {
                         const double error = prediction[i][j] - example.y[i][j];
                         total += error * error;
                     }
@@ -67,7 +67,7 @@ class Network {
             std::vector<Matrix> biasGrads;
 
             Matrix deltaLast = 2.0 * error; // needs to be changed if we switch to a different loss function
-            for (uint j = 0; j < deltaLast.get_rows(); ++j) {
+            for (unsigned int j = 0; j < deltaLast.get_rows(); ++j) {
                 deltaLast[j][0] *= layers.back().derivative(forward.weighted_results.back()[j][0]);
             }
             biasGrads.push_back(deltaLast);
@@ -80,7 +80,7 @@ class Network {
 
             for (int i = layers.size() - 2; i >= 0; i--) {
                 Matrix diag = Matrix(forward.weighted_results[i].get_rows(), forward.weighted_results[i].get_rows());
-                for (uint j = 0; j < diag.get_rows(); ++j) {
+                for (unsigned int j = 0; j < diag.get_rows(); ++j) {
                     diag[j][j] = layers[i].derivative(forward.weighted_results[i][j][0]);
                 }
                 deltaI = diag * (layers[i + 1].get_weights().T() * deltaLast);
